@@ -1,7 +1,7 @@
 import {build} from 'esbuild'
 import fs from 'node:fs'
 let orig=fs.readFileSync('ui/original.inc','utf8')
-.replace("h('span',{className:'pt-error-text'},r.model||t('未知模型')),","$&r.fast&&h('span',{className:'pt-routing-tag','data-routing':'switched','data-pt-tip':'Fast · Priority'},'Fast'),")
+.replace("h('span',{className:'pt-error-text'},r.model||t('未知模型')),","$&r.fast&&h('span',{className:'pt-routing-tag','data-routing':'switched','data-pt-tip':'Fast · Priority',style:{gap:2}},icon('bolt',12,{'aria-hidden':true}),'Fast'),")
 .replace("compact&&r.durationMs!=null","r.durationMs!=null")
 .replace("info.window==='weekly'?text('周','7d'):'5H'","info.window==='weekly'?text('周','7d'):'额度'")
 

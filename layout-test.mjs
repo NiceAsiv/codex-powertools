@@ -19,7 +19,7 @@ for(const mode of ['light','dark']){
  },page)
  const body=p.locator('.pt-page')
  await body.waitFor({timeout:3000})
- if(page===1)assert.equal(await p.locator('.pt-model-cell .pt-routing-tag').filter({hasText:'Fast'}).count(),1)
+ if(page===1)assert.equal(await p.locator('.pt-model-cell .pt-routing-tag').filter({hasText:'Fast'}).locator('svg').count(),1)
  const styles=sel=>p.locator(sel).first().evaluate(e=>{const s=getComputedStyle(e);return [s.fontSize,s.fontWeight,s.lineHeight,s.padding,e.getBoundingClientRect().height]})
  assert.deepEqual((await styles('.pt-page')).slice(0,3),['14px','350','20px'])
  assert.equal((await styles('.pt-tab'))[4],26)
