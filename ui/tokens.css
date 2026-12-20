@@ -47,3 +47,13 @@ h1,h2,h3,p{margin:0}table{border-collapse:collapse;color:inherit;font:inherit;fo
 .pt-pref-group .pt-row>.pt-about-head{flex-direction:row;gap:8px}
 .pt-pref-group .pt-row>.pt-about-actions{flex-direction:row}
 .pt-pref-group h3{margin:0}
+.pt-version-status{font-size:12px;line-height:18px;color:var(--muted-foreground);padding:0 12px;overflow-wrap:anywhere}
+.pt-version-status a{margin-inline-start:10px}
+.pt-changes{border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.pt-changes summary{padding:11px 14px;cursor:pointer;font-weight:450;line-height:20px}
+.pt-changes summary:hover{background:var(--secondary)}
+.pt-changes summary::marker{color:var(--muted-foreground);font-size:11px}
+.pt-change-item{padding:14px 16px;border-top:1px solid var(--border)}
+.pt-change-item strong{font-size:14px;font-weight:550;line-height:20px}
+.pt-change-item ul{display:grid;gap:4px;margin:7px 0 0;padding-left:18px;list-style:disc;font-size:13px;line-height:20px}
+.pt-change-item li::marker{color:var(--muted-foreground)}

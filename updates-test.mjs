@@ -5,6 +5,10 @@ assert.equal(compareVersions('1.0.0-beta','1.0.0'),-1)
 const fake=tag_name=>()=>Response.json({tag_name,body:'test'})
 assert.equal((await checkUpdates(fake('v999.0.0'))).newer,true)
 assert.equal((await checkUpdates(fake('v0.0.0'))).newer,false)
+assert.equal((await checkUpdates(fake('v0.0.0'))).status,'ahead')
+const version=JSON.parse((await import('node:fs')).readFileSync(new URL('./package.json',import.meta.url))).version
+assert.equal((await checkUpdates(fake('v'+version))).status,'current')
+assert.equal((await checkUpdates(fake('v999.0.0'))).status,'available')
 assert.ok((await checkUpdates(fake('bad'))).error)
 assert.ok((await checkUpdates(()=>Promise.reject())).error)
 

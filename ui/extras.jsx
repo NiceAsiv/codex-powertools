@@ -66,9 +66,9 @@ function About({action,auto}){
  <div className="pt-about-actions"><button type="button" className="pt-button-secondary pt-about-btn" disabled={info?.busy} onClick={async()=>{setInfo({busy:true});const result=await action('check');setInfo(result);if(result?.tag)globalThis.__ptUpdateResult(result)}}>{icon('refresh',14)}{info?.busy?'正在检查…':'检查更新'}</button></div>
  </div>
  {auto}</div>
- {info&&!info.busy&&<div className="pt-card" role="status">{info.error||(info.newer?'发现新版本 '+info.tag:'已是最新稳定版 · '+info.tag)}
+ {info&&!info.busy&&<div className="pt-version-status" role="status">{info.error||(info.newer?'发现新版本 '+info.tag:info.tag==='v'+version?'已是最新稳定版 · v'+version:'本地 v'+version+' 高于 GitHub 返回的稳定版 '+info.tag+'，请稍后重新检查。')}
  {info.newer&&<>{link("发布页",url+"/releases/latest")}<p style={{whiteSpace:'pre-wrap'}}>{info.notes}</p><p>停止启动脚本后，在安装目录运行 .\update.ps1，再启动 .\start.ps1。</p></>}</div>}
- <details><summary style={{cursor:"pointer"}}>更新日志</summary>
- {changes.trim().split(/^## /m).slice(1).map(entry=>{const [title,...lines]=entry.trim().split('\n');return <article className="pt-card" key={title}><strong>{title}</strong><ul style={{listStyle:'disc',paddingLeft:20,lineHeight:1.8}}>{lines.filter(x=>x.startsWith('- ')).map(x=><li key={x}>{x.slice(2)}</li>)}</ul></article>})}
- </details></section>
+ <details className="pt-changes"><summary>更新日志</summary><div className="pt-change-list">
+ {changes.trim().split(/^## /m).slice(1).map(entry=>{const [title,...lines]=entry.trim().split('\n');return <article className="pt-change-item" key={title}><strong>{title}</strong><ul>{lines.filter(x=>x.startsWith('- ')).map(x=><li key={x}>{x.slice(2)}</li>)}</ul></article>})}
+ </div></details></section>
 }

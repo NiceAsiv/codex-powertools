@@ -30,6 +30,11 @@ for(const mode of ['light','dark']){
  if(page===4)assert.deepEqual(await styles('.pt-price-controls>button'),['14px','450','20px','0px 10px',28])
  if(page===5){
  assert.equal(await p.locator('.pt-settings-tabs button').count(),6)
+ await p.evaluate(()=>{window.__ptNews={tag:'v0.0.0',status:'ahead',newer:false};document.dispatchEvent(new Event('pt-news'))})
+ assert.match(await p.locator('.pt-version-status').innerText(),/高于/)
+ await p.locator('.pt-changes summary').click()
+ assert.ok(await p.locator('.pt-change-item').first().isVisible())
+ await p.locator('.pt-changes summary').click()
  for(const tab of await p.locator('.pt-settings-tabs button').all()){
  await tab.click({timeout:3000})
  assert.equal(await p.locator('.pt-about-ver').count(),1)

@@ -67,7 +67,9 @@ function prefs(){
 globalThis.__ptUpdateDue=()=>{
  if(!prefs().auto)return false
  const now=Date.now()
- if(now-Number(localStorage.ptLastCheck||0)<43200000)return false
+ const interval=globalThis.__ptNews?.status==='ahead'?300000:43200000
+ if(localStorage.ptCheckedVersion===version&&now-Number(localStorage.ptLastCheck||0)<interval)return false
+ localStorage.ptCheckedVersion=version
  localStorage.ptLastCheck=now
  return true
 }
@@ -81,5 +83,5 @@ globalThis.__ptUpdateResult=info=>{
 globalThis.__ptNews=null
 try{
  const cached=JSON.parse(localStorage.ptNews||'null')
- if(cached?.version===version)globalThis.__ptNews=cached.info
+ if(cached?.version===version&&cached.info?.status&&Date.now()-Number(localStorage.ptLastCheck||0)<43200000)globalThis.__ptNews=cached.info
 }catch{}
