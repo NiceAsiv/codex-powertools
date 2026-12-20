@@ -54,7 +54,7 @@ assert.equal(reduced.categories.reduce((n,c)=>n+c.tokens,0),210)
 const {sessionLines}=await import('./lib/session-lines.mjs')
 const compactCount=()=>sessionLines(file).filter(x=>x.type==='compacted').length
 assert.equal(compactCount(),2)
-const big=JSON.stringify({timestamp:new Date().toISOString(),type:'compacted',payload:{message:'x'.repeat(2300000)}})
+const big=JSON.stringify({timestamp:new Date().toISOString(),ordinal:2548,type:'compacted',payload:{message:'x'.repeat(2300000)}})
 fs.appendFileSync(file,big)
 assert.equal(compactCount(),2)
 fs.appendFileSync(file,'\n')
