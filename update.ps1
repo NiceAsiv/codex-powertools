@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 Set-Location $PSScriptRoot
 if(Test-Path .git){throw 'Use git pull --ff-only, npm ci and npm run build for a source checkout.'}
 $repo='citizenll/codex-powertools'
@@ -16,7 +16,7 @@ $expected=(Get-Content "$stage\hash.txt" -Raw).Trim()
 if((Get-FileHash "$stage\bundle.zip" -Algorithm SHA256).Hash -ne $expected){throw 'SHA256 mismatch'}
 Expand-Archive "$stage\bundle.zip" "$stage\new"
 if(('v'+(Get-Content "$stage\new\package.json" -Raw|ConvertFrom-Json).version) -cne $tag){throw 'Version mismatch'}
-$files='ui','lib','licenses','README.md','CHANGELOG.md','LICENSE','stats.mjs','widget.js','main.mjs','start.ps1','update.ps1','package.json'
+$files='ui','lib','licenses','README.md','CHANGELOG.md','LICENSE','stats.mjs','widget.js','main.mjs','install.cmd','install.ps1','uninstall.cmd','uninstall.ps1','native-common.ps1','start-isolated.ps1','start.ps1','update.ps1','package.json'
 foreach($f in $files){
  if(!(Test-Path "$stage\new\$f")){throw "Missing $f"}
  if(Test-Path $f){Copy-Item -LiteralPath $f -Destination "$stage\backup" -Recurse}
@@ -28,3 +28,4 @@ try{
  throw
 }
 Write-Output "Updated to $tag. Restart Codex and start.ps1. Backup: $stage\backup"
+

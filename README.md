@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml/badge.svg)](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml) · [下载稳定版](https://github.com/citizenll/codex-powertools/releases/latest) · [更新日志](CHANGELOG.md) · [MIT](LICENSE)
 
-Windows 上的非官方 Codex 桌面增强工具。通过本机 CDP 在独立的桌面窗口挂载界面，保留应用安装文件。
+Windows 上的非官方 Codex 桌面增强工具。通过本机 CDP 在默认账户窗口挂载界面，保留应用安装文件。
 
 - 输入框附近显示上下文、生成速度和会话统计。
 - 侧边栏 **PowerTools** 打开六页管理面板，支持请求筛选、错误查看、项目统计、价格和额度估算。
@@ -13,34 +13,39 @@ Windows 上的非官方 Codex 桌面增强工具。通过本机 CDP 在独立的
 
 可以把这段话交给有本机 PowerShell 权限的 Agent。
 
-> 请阅读 https://github.com/citizenll/codex-powertools 的 README，按“安装发布版”检查环境、下载并校验 Windows 包，在独立目录启动，检查侧边栏 PowerTools 和设置中的版本。已有安装按更新流程处理。保留现有 Codex 窗口和用户数据。需要登录时交给我操作。
+> 请按 https://github.com/citizenll/codex-powertools 的 README 校验并安装 Windows 发布包，检查快捷方式和 start.ps1 -Check 输出。保留所有已打开的窗口，勿复制登录数据。
 
 ## 安装发布版
 
-需要 Windows 10/11、已安装的 OpenAI.Codex 桌面应用、Node.js 22.14 或更高版本和 PowerShell。发布包已包含编译好的界面，无需 npm install、Git 或 GitHub 账号。使用普通用户权限。只在可信设备上开启调试。
+Windows 10/11 商店版 OpenAI.Codex。当前客户端自带 Node.js，优先使用它，缺失时可使用系统 Node.js 22.14+。无需管理员权限。
 
-在 PowerShell 中执行以下命令。下载前确认仓库名，校验失败就停止。校验文件与压缩包来自同一发布页，可检查下载完整性。
+1. 从上方稳定版下载 codex-powertools-windows.zip，核对 SHA-256，确认可信后如有需要在压缩包属性中解除锁定，再完整解压。
+2. 双击 install.cmd，桌面会新增 **Codex PowerTools**。原图标保持普通模式，无托盘、无开机启动。旧版用户也需执行一次安装才能获得新入口。
+3. 保存工作并完全退出普通 Codex，再双击增强快捷方式。它使用原客户端默认配置，沿用有效登录，不迁移旧版独立窗口的账号。若普通窗口仍在运行，可以退出后点重试。恢复普通模式请完全退出后用原图标。
+
+**注意** 增强模式在默认账户窗口开启随机本机调试端口，本机其他进程可能控制已登录窗口。仅在可信电脑使用。
+
+### Agent 安装
+
+在 Windows PowerShell 中执行以下命令。下载前确认仓库名，校验失败就停止。校验文件与压缩包来自同一发布页，可检查下载完整性。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 if (!(Get-AppxPackage OpenAI.Codex)) { throw 'Install Codex Desktop first' }
-if ([version](node -p process.versions.node) -lt [version]'22.14.0') { throw 'Install Node.js 22.14+' }
 $dir = Join-Path $env:LOCALAPPDATA 'CodexPowerTools'
-if (Test-Path $dir) { throw 'Directory exists. Follow the update instructions.' }
 $tmp = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory $tmp | Out-Null
 $url = 'https://github.com/citizenll/codex-powertools/releases/latest/download/codex-powertools-windows.zip'
 Invoke-WebRequest -UseBasicParsing $url -OutFile "$tmp\app.zip"
 Invoke-WebRequest -UseBasicParsing "$url.sha256" -OutFile "$tmp\hash.txt"
 if ((Get-FileHash "$tmp\app.zip" -Algorithm SHA256).Hash -ne (Get-Content "$tmp\hash.txt" -Raw).Trim()) { throw 'SHA256 mismatch' }
-Expand-Archive "$tmp\app.zip" $dir
-Set-Location $dir
-node --check main.mjs
-if ($LASTEXITCODE) { throw 'Check Node.js version' }
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
+Expand-Archive "$tmp\app.zip" "$tmp\pkg"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$tmp\pkg\install.ps1"
+if ($LASTEXITCODE) { throw "Installation failed" }
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$dir\start.ps1" -Check
 ```
 
-启动脚本会保持运行。首次打开可能需要在独立窗口登录。等待侧边栏出现 PowerTools，打开 **设置 → 关于** 核对版本。发起一次对话后检查底部统计。没有历史日志或额度事件时，部分字段会为空。再次使用时只需在安装目录执行 `.\start.ps1`。若系统阻止脚本，先核对文件及来源，遵守本机执行策略。
+检查通过后从桌面启动，在侧边栏 PowerTools 的设置中核对版本。
 
 ## 更新、回退和卸载
 
@@ -50,19 +55,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
 
 更新仅从本仓库下载，限制大小并核对 SHA-256 和包内版本。在 work/releases 的独立版本目录加载新版，收到就绪信号才更新 work/active.json。启动失败或切换超时会退回上一版。需要恢复随包版本时，先停止脚本，将 work/active.json 改名后重新启动。源码模式同样使用版本目录，保留 Git 工作区。
 
-### 从 v0.2.x 引导或手动恢复
-
-1. 旧发布包还没有内置安装按钮，仅首次迁移需要运行下列脚本。源码安装按下方 Git 流程更新。
-2. 保存工作并关闭增强窗口，按 Ctrl+C 停止对应脚本。无需关闭其他 Codex 窗口。
-3. 在 PowerShell 执行以下命令。更新器仅接受该仓库的稳定版，校验 SHA-256 和包内版本，保留 work 目录。
-
-```powershell
-Set-Location (Join-Path $env:LOCALAPPDATA 'CodexPowerTools')
-.\update.ps1
-.\start.ps1
-```
-
-复制失败时脚本尝试恢复备份。需要手动回退时，停止增强窗口和脚本，将更新输出中的 backup 目录内容复制回安装目录。卸载时关闭增强窗口、停止脚本，确认无需保留独立的登录配置后再删除专用安装目录。保留原来的 Codex 数据目录。
+卸载时完全退出 Codex，双击安装目录 %LOCALAPPDATA%\CodexPowerTools 下的 uninstall.cmd 移除专用快捷方式。确认无需保留 work 后可手动删除该目录。
 
 ## 设置分类
 
@@ -78,10 +71,10 @@ Set-Location (Join-Path $env:LOCALAPPDATA 'CodexPowerTools')
 
 ## 数据和限制
 
-- 使用独立的 work/cdp 配置目录和随机本机调试端口。本机其他进程可能通过调试端口控制该窗口。不要转发端口、共享 work、上传带私人内容的预览或日志。停止 Node 后仍需关闭增强窗口才能关闭调试端口。
+- 使用默认配置目录和随机本机调试端口。本机其他进程可能通过调试端口控制该窗口。不要转发端口、共享 work、上传带私人内容的预览或日志。停止 Node 后仍需关闭增强窗口才能关闭调试端口。
 - 从 CODEX_HOME 或用户目录下的 .codex 读取 sessions 和模型缓存。界面在本机处理统计。刷新价格会访问 OpenAI 开发者文档，检查版本会访问 GitHub。两者都不需要粘贴令牌。
 - 速度根据日志时间间隔估算，费用使用模型参考价格，额度推算受窗口和可用历史影响。实际扣费与额度以服务端为准。桌面端更新可能改变 DOM 或启动路径。
-- 启动失败时检查 `Get-AppxPackage OpenAI.Codex` 和 `node -v`。出现 CDP unavailable 时先关闭独立窗口并在同一目录重试。请勿将端口暴露到局域网。
+- 启动失败时执行上述 -Check 检查。开发者可使用 start-isolated.ps1 和系统 Node.js 在 work/cdp 独立调试。
 
 ## 源码开发
 

@@ -1,0 +1,77 @@
+﻿# Runtime selection and .lnk handling adapted from agy-powertools install.ps1
+# and lib/launcher.mjs (MIT, see lib/LICENSE-agy).
+$ptFlags='--remote-debugging-port=0 --remote-debugging-address=127.0.0.1'
+function Get-PTApp {
+ $pkg=Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1
+ if(!$pkg){throw '请先安装商店版 Codex。'}
+ $rel=(($pkg|Get-AppxPackageManifest).Package.Applications.Application|Where-Object Id -eq 'App'|Select-Object -First 1).Executable
+ if(!$rel){throw '找不到 Codex 应用入口。'}
+ $exe=Join-Path $pkg.InstallLocation $rel
+ if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw '找不到 Codex 可执行文件。'}
+ $dirs=@("$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalCache\Roaming\Codex","$env:APPDATA\Codex")
+ [pscustomobject]@{Exe=$exe;Name=[IO.Path]::GetFileNameWithoutExtension($exe);Profiles=$dirs;Version=$pkg.Version}
+}
+function Get-PTRuntime($app){
+ $candidates=@((Join-Path (Split-Path $app.Exe) 'resources\cua_node\bin\node.exe'))
+ $cmd=Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue|Select-Object -First 1
+ if($cmd){$candidates+=$cmd.Source}
+ foreach($candidate in $candidates){
+  if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){continue}
+  $version=& $candidate --version 2>$null
+  if($LASTEXITCODE -eq 0 -and "$version".Trim() -match '^v(\d+)\.(\d+)\.\d+'){
+   if([int]$Matches[1] -gt 22 -or ([int]$Matches[1] -eq 22 -and [int]$Matches[2] -ge 14)){return $candidate}
+  }
+ }
+ throw '未发现兼容运行时。请先更新 Codex 客户端。'
+}
+function Get-PTLaunchKind($app,$line){
+ if(!$line){return 'ignore'}
+ $pattern='^\s*(?:"'+[regex]::Escape($app.Exe)+'"|'+[regex]::Escape($app.Exe)+')(?=\s|$)'
+ if($line -notmatch $pattern){return 'ignore'}
+ $tail=($line -replace $pattern,'').Trim()
+ if(!$tail){return 'plain'}
+ if($tail -eq $ptFlags){return 'enhanced'}
+ return 'ignore'
+}
+function Get-PTPort($app,$owner){
+ foreach($dir in $app.Profiles){
+  $path=Join-Path $dir 'DevToolsActivePort'
+  if(!(Test-Path -LiteralPath $path)){continue}
+  try{
+   $lines=Get-Content -LiteralPath $path
+   if($lines[0] -notmatch '^\d{1,5}$' -or $lines[1] -notmatch '^/devtools/browser/[\da-f-]+$'){continue}
+   $port=[int]$lines[0]
+   if(!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -State Listen -LocalPort $port -OwningProcess $owner -ErrorAction SilentlyContinue)){continue}
+   $info=Invoke-RestMethod "http://127.0.0.1:$port/json/version" -TimeoutSec 2
+   if($info.webSocketDebuggerUrl -eq "ws://127.0.0.1:$port$($lines[1])"){return $port}
+  }catch{}
+ }
+}
+function Get-PTPowerShell { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
+
+
+$ptLink=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Codex PowerTools.lnk'
+$ptRoot=Join-Path $env:LOCALAPPDATA 'CodexPowerTools'
+$ptDescription='Codex PowerTools (codex-powertools-direct-launcher)'
+function Get-PTShortcut($lnkPath,$root){
+ $ws=New-Object -ComObject WScript.Shell
+ $s=$ws.CreateShortcut($lnkPath)
+ $arguments='-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+(Join-Path $root 'start.ps1')+'"'
+ if((Test-Path -LiteralPath $lnkPath) -and ($s.Description -ne $ptDescription -or $s.Arguments -ne $arguments)){throw '已有同名快捷方式，已保留。'}
+ $s.TargetPath=Get-PTPowerShell
+ $s.Arguments=$arguments
+ $s.WorkingDirectory=$root
+ $s.WindowStyle=7
+ $s.Description=$ptDescription
+ return $s
+}
+function Get-PTInstances($app){
+ $session=(Get-Process -Id $PID).SessionId
+ Get-CimInstance Win32_Process -Filter "Name='$($app.Name).exe' AND SessionId=$session" | ForEach-Object {
+  if($_.ExecutablePath -eq $app.Exe){
+   $kind=Get-PTLaunchKind $app $_.CommandLine
+   if($kind -ne 'ignore'){[pscustomobject]@{Kind=$kind;Owner=$_.ProcessId}}
+  }
+ }
+}
+

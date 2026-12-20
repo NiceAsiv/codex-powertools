@@ -20,6 +20,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - run: ./scripts/native-test.ps1
+        shell: powershell
       - run: ./scripts/package.ps1
       - uses: actions/upload-artifact@v7
         with:
@@ -45,4 +47,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Codex PowerTools $GITHUB_REF_NAME" --notes-file notes.md "${args[@]}" *.zip *.sha256
         env:
           GH_TOKEN: ${{ github.token }}
+
 
