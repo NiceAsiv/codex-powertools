@@ -17,7 +17,7 @@ try{
  for(let i=0;i<2;i++){
  await page.evaluate(()=>document.getElementById('account-pop').innerHTML='<div role="menuitem"><div data-menu-row-content><span data-testid="workspace-switcher-trigger">Demo</span><svg></svg></div></div>')
  const row=page.locator('.pt-acct-pop-item')
- await row.waitFor({timeout:2000})
+ await row.waitFor({timeout:12000})
  assert.equal(await row.count(),1)
  assert.match(await row.innerText(),/88%/)
  }

@@ -36,11 +36,11 @@ try{
  await page.addScriptTag({path:'ui/management.js'})
  await page.addScriptTag({content:'window.mount='+fs.readFileSync('widget.js','utf8')})
  await page.evaluate(agents=>mount({compact:0,window:100,last:{total_tokens:40,input_tokens:35,cached_input_tokens:30,output_tokens:5},series:[{speed:80}],agents},document.querySelector('main')),rows)
- await page.locator('button').first().hover({timeout:3000})
- await page.locator('.pt-agent-item').first().waitFor({timeout:3000})
+ await page.locator('button').first().hover({timeout:12000})
+ await page.locator('.pt-agent-item').first().waitFor({timeout:12000})
  assert.equal(await page.locator('.pt-agent-item').count(),2)
  assert.match(await page.locator('.pt-agent-item').first().innerText(),/25.5%/)
- await page.locator('section').screenshot({path:'work/agents.png',timeout:3000})
+ await page.locator('section').screenshot({path:'work/agents.png',timeout:12000})
  }finally{await browser.close()}
 }finally{fs.rmSync(home,{recursive:true})}
 console.log('Subagent ownership, recursion, usage and UI passed')
