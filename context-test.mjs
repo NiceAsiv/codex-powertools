@@ -1,0 +1,47 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import {createBreakdown} from './lib/context.mjs'
+import {chromium} from 'playwright-core'
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pt-context-'))
+const file=path.join(dir,'demo.jsonl')
+const log=(type,payload)=>fs.appendFileSync(file,JSON.stringify({type,payload})+'\n')
+const usage=total_tokens=>log('token_usage_record',{usage:{total_tokens}})
+const message=(role,text)=>({type:'message',role,content:[{type:'input_text',text}]})
+log('session_meta',{base_instructions:{text:'sample instructions'}})
+log('response_item',message('user','old '.repeat(300)))
+usage(900)
+const analyze=createBreakdown()
+assert.equal(analyze(file).total,900)
+log('compacted',{replacement_history:[message('developer','<permissions>allow</permissions><skills_instructions>\n- debug: info\n</skills_instructions>'),message('user','demo'),{type:'additional_tools',tools:[{type:'namespace',name:'functions',tools:[{name:'open',description:'demo'},{name:'save'}]},{name:'mcp__demo',tools:[{name:'tool'}]}]}]})
+log('response_item',{type:'reasoning',encrypted_content:'do not count'.repeat(1000)})
+usage(200)
+const detail=analyze(file)
+assert(!detail.scaled)
+assert.equal(detail.categories.reduce((a,c)=>a+c.tokens,0),200)
+assert.equal(detail.categories.find(c=>c.label==='系统工具').children.length,2)
+assert(detail.categories.some(c=>c.label==='技能'))
+assert(!JSON.stringify(detail).includes('demo instructions'))
+log('response_item',message('user','long '.repeat(1500)))
+assert.deepEqual(analyze(file),detail)
+usage(100)
+const scaled=analyze(file)
+assert(scaled.scaled)
+assert.equal(scaled.categories.reduce((n,c)=>n+c.tokens,0),100)
+fs.rmSync(dir,{recursive:true})
+const browser=await chromium.launch({channel:'msedge'})
+try{
+ const page=await browser.newPage({viewport:{width:920,height:900}})
+ await page.setContent('<main style="margin:760px 420px 0 420px;width:300px"></main>')
+ await page.addScriptTag({path:'ui/management.js'})
+ await page.addScriptTag({content:'window.mount='+fs.readFileSync('widget.js','utf8')})
+ await page.evaluate(detail=>mount({compact:1,window:400,last:{total_tokens:200,input_tokens:190,cached_input_tokens:130,output_tokens:10},series:[{speed:80}],detail},document.querySelector('main')),detail)
+ await page.locator('button').first().hover({timeout:2500})
+ const tools=page.locator('[data-testid=agy-ctx-row-系统工具]')
+ await tools.click({timeout:3000})
+ assert.equal(await page.locator('.agy-ctx-child-row').count(),2)
+ await tools.click({timeout:2000})
+ assert.equal(await page.locator('.agy-ctx-child-row').count(),0)
+}finally{await browser.close()}
+console.log('Compaction, token reconciliation and expandable rows passed')

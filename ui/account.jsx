@@ -1,3 +1,4 @@
+import {flushSync} from 'react-dom'
 import * as helpers from '../lib/account-helpers.mjs'
 const useData=()=>null
 const VP=({title,children})=><section className="pt-stack"><h2 style={{fontSize:14}}>{title}</h2>{children}</section>
@@ -62,15 +63,20 @@ globalThis.__ptAccount=q=>{
  }
  const label=mount(el,false)
  let card,key
+ const contents=new MutationObserver(sync)
  function sync(){
- const menu=document.getElementById(b.getAttribute('aria-controls'))
+ contents.disconnect()
+ const open=b.getAttribute('aria-expanded')==='true'
+ const menu=open?document.getElementById(b.getAttribute('aria-controls')):null
+ // Radix can append the portal and workspace row in separate commits.
+ if(open&&b.isConnected)contents.observe(document.body,{childList:true,subtree:true})
  const opt=prefs()
  const visible=opt.enabled&&opt.sidebar
  el.style.display=visible?'block':'none'
  b.style.position=visible?'absolute':''
  b.style.opacity=visible?'0':''
  const item=opt.enabled&&opt.accountCard&&menu?.querySelector('[data-testid=workspace-switcher-trigger]')?.closest('[role=menuitem]')
- if(card&&card.host.parentElement!==item){card.remove();card=null}
+ if(card&&(!card.host.isConnected||card.host.parentElement!==item)){card.remove();card=null}
  if(!item||card)return
  item.querySelector(':scope > [data-pt-native-card]')?.remove()
  const host=document.createElement('div')
@@ -87,7 +93,7 @@ globalThis.__ptAccount=q=>{
  copy.slot='native-chevron'
  host.append(copy)
  }
- card=mount(host,true);card.draw()
+ card=mount(host,true);flushSync(()=>card.draw())
  }
  const observer=new MutationObserver(sync)
  observer.observe(b,{attributes:true,attributeFilter:['aria-controls','aria-expanded']})
@@ -98,7 +104,7 @@ globalThis.__ptAccount=q=>{
  }
  const redraw=()=>el.update(el.data)
  document.addEventListener('pt-preferences',redraw)
- globalThis.__ptReleaseProfile=()=>{document.removeEventListener('pt-preferences',redraw);observer.disconnect();card?.remove();label.remove()}
+ globalThis.__ptReleaseProfile=()=>{document.removeEventListener('pt-preferences',redraw);observer.disconnect();contents.disconnect();card?.remove();label.remove()}
  }
  if(q!==undefined||!el.data)el.update(q)
 }

@@ -29,9 +29,13 @@ const originalCss=fs.readFileSync('ui/agy.css','utf8')
 const badges=[...originalCss.matchAll(/\.pt-(?:acct-plan-mini|plan-badge)\[data-plan[^\]]*ultra[^\]]*\][^{}]*\{[^{}]*\}/g)].map(m=>m[0].replaceAll('ultra20','pro500').replaceAll('ultra5','pro200').replaceAll('ultra','pro')).join('\n')
 fs.writeFileSync('ui/plan-base.css',badges)
 
+const context=fs.readFileSync('ui/context.jsx','utf8').replace('// ROWS',()=>fs.readFileSync('ui/context-rows.inc','utf8'))
 const extra=fs.readFileSync('ui/extras.jsx','utf8').replace('// NAV',()=>fs.readFileSync('ui/settings-layout.inc','utf8'))
-const source=fs.readFileSync('ui/bridge.jsx','utf8').replace('// SETTINGS',()=>extra).replace('// ACCOUNT',()=>fs.readFileSync('ui/account.jsx','utf8').replace('import * as helpers','import * as accountHelpers')).replace('// ORIGINAL',()=>orig)
+const source=fs.readFileSync('ui/bridge.jsx','utf8').replace('// CONTEXT',()=>context).replace('// SETTINGS',()=>extra).replace('// ACCOUNT',()=>fs.readFileSync('ui/account.jsx','utf8').replace('import * as helpers','import * as accountHelpers')).replace('// ORIGINAL',()=>orig)
 await build({stdin:{contents:source,resolveDir:'ui',loader:'jsx'},bundle:true,minify:true,loader:{'.md':'text','.css':'text','.woff2':'binary'},outfile:'ui/management.js',define:{'process.env.NODE_ENV':'"production"'},legalComments:'inline'})
 
 
 
+// Ship the local vocabulary with the release. No tokenizer service or npm install at runtime.
+await build({stdin:{contents:"export {countTokens,setMergeCacheSize} from 'gpt-tokenizer/encoding/o200k_base'",resolveDir:process.cwd()},platform:'node',format:'esm',bundle:true,minify:true,outfile:'lib/tokenizer.mjs',legalComments:'inline'})
+fs.copyFileSync('node_modules/gpt-tokenizer/LICENSE','lib/LICENSE-tokenizer')

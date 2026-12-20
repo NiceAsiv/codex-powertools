@@ -40,7 +40,7 @@ if(!host){
  button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;height:28px;border:0;background:transparent;color:var(--tone,var(--muted));font:inherit;font-variation-settings:inherit;white-space:nowrap;border-radius:9999px;cursor:pointer;transition:color .15s,background-color .15s}
  button:is(:hover,:focus-visible,.on){background:var(--secondary);color:var(--tone,var(--fg))}
  button span{font-variant-numeric:tabular-nums}
- button:first-of-type svg{transform:rotate(-90deg)}
+ :host>button:first-of-type svg{transform:rotate(-90deg)}
  section{position:fixed;inset:auto;margin:0;background:#141418;color:#96969f;border:1px solid #303036;box-shadow:0 10px 32px #0006;border-radius:13px;padding:10px 12px;width:288px;max-width:96vw;overflow:auto;scrollbar-width:thin}
  div{display:flex;align-items:center;justify-content:space-between;min-height:24px;gap:7px}b{color:#ededf0;font-weight:600}small{font-size:11px}hr{border:0;border-top:1px solid #ffffff10;margin:10px -12px}em{background:#27272c;border-radius:5px;padding:1px 6px;font:11px/16px inherit;font-style:normal}
  article{margin:7px 0 5px;background:#1b1b20;border:1px solid #2b2b31;border-radius:9px;padding:5px 9px;font-size:11px}
@@ -55,8 +55,13 @@ if(!host){
  function show(n){
  active=n;buttons.forEach((b,i)=>b.className=i===n?'on':'')
  const r=buttons[n].getBoundingClientRect()
- panel.style.cssText='width:'+(n?288:320)+'px;bottom:'+(innerHeight-r.top+6)+'px;right:'+Math.max(5,innerWidth-r.right-12)+'px;max-height:'+Math.max(80,r.top-12)+'px'
- render(panel,host.data,n);panel.showPopover()
+ const width=Math.min(innerWidth*.96,n?288:320)
+ panel.style.cssText='width:'+width+'px;bottom:'+(innerHeight-r.top+6)+'px;right:'+Math.max(4,Math.min(innerWidth-width-4,innerWidth-r.right-12))+'px;max-height:'+Math.max(80,r.top-12)+'px'
+ const scroll=panel.querySelector('.pt-agent-scroll')?.scrollTop||0
+ panel.agents?.unmount();panel.breakdown?.unmount()
+ render(panel,host.data,n)
+ panel.agents=host.data.agents?.length&&globalThis.__ptTrackAgents?.() ? globalThis.__ptRenderAgents?.(panel,host.data.agents,n,scroll):null
+ panel.showPopover()
  }
  buttons.forEach((b,n)=>{
  b.onmouseenter=()=>{clearTimeout(timer);if(!pinned&&!n)show(n)}
@@ -76,11 +81,11 @@ if(!host){
  try{p=JSON.parse(localStorage.ptPreferences||'{}')}catch{}
  muted=p.mono
  const hidden=k=>p.enabled===false||p[k]===false
- pref.textContent=(hidden('context')?'button:first-of-type{display:none}':'')+(hidden('speed')?'button:nth-of-type(2){display:none}':'')+(p.icons?'button span{display:none}button{width:28px;padding:0}':'')
+ pref.textContent=(hidden('context')?':host>button:first-of-type{display:none}':'')+(hidden('speed')?':host>button:nth-of-type(2){display:none}':'')+(p.icons?':host>button span{display:none}:host>button{width:28px;padding:0}':'')
  if(active>=0)close();if(host.data)host.update(host.data)
  }
  applyPrefs();listen('pt-preferences',applyPrefs)
- const check=setInterval(()=>{if(!host.isConnected){controller.abort();clearInterval(check)}},1500)
+ const check=setInterval(()=>{if(!host.isConnected){panel.breakdown?.unmount();panel.agents?.unmount();controller.abort();clearInterval(check)}},1500)
  host.update=data=>{
  host.data=data
  const pct=data.last.total_tokens/data.window*100,s=data.series.at(-1).speed
@@ -105,12 +110,16 @@ const {last:l,window:w,series:a}=d,k=x=>x>=1e6?(x/1e6).toFixed(2)+'M':x>=1000?(x
  row=(x,y)=>`<div>${x}<b>${y}</b></div>`,blue='#456be5',green='#7cb56a',gold='#ffc52c',
  group=(items,base)=>'<aside>'+items.map(([x,v,c])=>`<span style="width:${v/base*100}%;background:${c}"></span>`).join('')+'</aside>'+items.map(([x,v,c])=>`<div><u style="background:${c}"></u><label>${x}</label>${k(v)}<strong>${pct(v/base*100)}</strong></div>`).join('')
 if(!n){
+ const detailed=d.detail&&globalThis.__ptBreakdown
  el.innerHTML=`<div>上下文窗口<em>已压缩 ${d.compact} 次</em></div><div><b>已使用 ${pct(l.total_tokens/w*100)}</b>${k(l.total_tokens)} / ${k(w)}</div>`+
- group([['输入',l.input_tokens,blue],['输出',l.output_tokens,'#9b62ee'],['剩余空间',Math.max(0,w-l.total_tokens),'#29292e']],w)+'<hr>输入缓存'+group([['缓存复用上下文',l.cached_input_tokens,blue],['本次新增输入',l.input_tokens-l.cached_input_tokens,gold]],l.input_tokens||1)+'<hr><small>按最近一次请求的输入和输出估算</small>';return
+ (detailed?'<div id="context-details"></div>':group([['输入',l.input_tokens,blue],['输出',l.output_tokens,'#9b62ee'],['剩余空间',Math.max(0,w-l.total_tokens),'#29292e']],w))+'<hr>输入缓存'+group([['缓存复用上下文',l.cached_input_tokens,blue],['本次新增输入',l.input_tokens-l.cached_input_tokens,gold]],l.input_tokens||1)+'<hr><small>'+(detailed?'分类为本地估算 · '+(d.detail.scaled?'已按实际总量等比校准':'未归类部分计入其他开销'):'按最近一次请求的输入和输出估算')+'</small>'
+ if(detailed)el.breakdown=globalThis.__ptBreakdown(el,d,k)
+ el.scrollTop=scroll
+ return
 }
 const max=Math.max(...a.map(x=>x.speed),1),X=i=>5+i*230/Math.max(1,a.length-1),Y=(x,c)=>50-44*(c?x.cache/100:x.speed/max)
 function path(c){return a.map((x,i)=>i?`C${(X(i-1)+X(i))/2} ${Y(a[i-1],c)} ${(X(i-1)+X(i))/2} ${Y(x,c)} ${X(i)} ${Y(x,c)}`:'M5 '+Y(x,c)).join(' ')}
-el.innerHTML='会话统计'+row('轮次 / 请求',d.turns+' / '+d.steps)+row('实际模型','<span></span>')+row('累计 Token',k(d.total.total_tokens))+row('平均速度',speed(d.avg))+row('峰值速度',speed(d.peak))+row('最近速度',speed(a.at(-1).speed))+
+el.innerHTML='会话统计'+row('轮次 / 请求',d.turns+' / '+d.steps)+row('实际模型','<span></span>')+row(d.agents?.length?'主会话累计 Token':'累计 Token',k(d.total.total_tokens))+row('平均速度',speed(d.avg))+row('峰值速度',speed(d.peak))+row('最近速度',speed(a.at(-1).speed))+
 `<article><div>近期吞吐与缓存<small>近 ${a.length} 次 均值 ${a.reduce((s,x)=>s+x.speed,0)/a.length|0} tok/s</small></div>
 <svg viewBox="0 0 240 56"><defs><linearGradient id="fill" x2="0" y2="1"><stop stop-color="#4274fa" stop-opacity=".27"/><stop offset="1" stop-color="#4274fa" stop-opacity="0"/></linearGradient></defs><path d="${path(false)} L235 55H5Z" fill="url(#fill)"/><path d="M5 28H235" stroke="#fff3" stroke-dasharray="3 3"/>${[false,true].map(c=>`<path d="${path(c)}" stroke="${c?green:'#467cff'}" fill="none" stroke-width="1.6"/><circle r="2.6" fill="${c?green:blue}"/>`).join('')}</svg><div><span>🔹 速度 (tok/s)</span><span>🟢 缓存命中率 (%)</span></div><footer></footer></article>`+
  row('累计缓存命中',pct(d.total.cached_input_tokens/d.total.input_tokens*100))+

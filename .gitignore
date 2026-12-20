@@ -8,3 +8,5 @@ ui/management.js
 DASHBOARD-PLAN.md
 ALIGNMENT.md
 .env*
+lib/tokenizer.mjs
+lib/LICENSE-tokenizer

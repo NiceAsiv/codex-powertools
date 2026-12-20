@@ -60,7 +60,7 @@ return {update,close:()=>{controller.abort();root.unmount()}}
 
 
 
-const defaults={enabled:true,systemFont:false,motion:true,sidebar:true,context:true,speed:true,icons:false,mono:false,privateName:false,accountCard:true,days:1,interval:15,auto:true,channel:"stable",autoInstallUpdates:false,diagnostics:false}
+const defaults={enabled:true,subagentTelemetry:true,systemFont:false,motion:true,sidebar:true,context:true,speed:true,icons:false,mono:false,privateName:false,accountCard:true,days:1,interval:15,auto:true,channel:"stable",autoInstallUpdates:false,diagnostics:false}
 function prefs(){
  try{return {...defaults,...JSON.parse(localStorage.ptPreferences||'{}'),days:Number(localStorage.ptDays)||1,interval:Number(localStorage.ptInterval??15)}}catch{return defaults}
 }
@@ -98,3 +98,9 @@ globalThis.__ptUpdateSnapshot=()=>{
  return {options:{enabled,auto,channel,autoInstallUpdates},info:{tag,newer,installable,channel:source},command:globalThis.__ptCommand,
  busy:!!document.querySelector('[data-testid="stop-button"],button[aria-label*="停止生成"],button[aria-label*="停止响应"],button[aria-label*="Stop generating"],[data-thread-status="running"]')}
 }
+
+globalThis.__ptTrackAgents=()=>prefs().subagentTelemetry
+import {renderAgents} from './subagents.jsx'
+globalThis.__ptRenderAgents=renderAgents
+
+// CONTEXT
