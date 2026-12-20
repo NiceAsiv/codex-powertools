@@ -1,0 +1,9 @@
+.pt-page button.agy-field.pt-field{border-radius:9999px;max-width:min(240px,100%)}
+.pt-page button.agy-field.pt-field:is(:hover,[aria-expanded=true]){background:var(--secondary);border-color:var(--muted-foreground)}
+.pt-page .agy-field span,.codex-pt-menu span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-page button.agy-field svg{width:13px;height:13px;flex:none}
+.codex-pt-menu{position:fixed;inset:auto;margin:0;padding:4px;width:max-content;min-width:min(176px,95vw);max-width:min(380px,95vw);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;background:var(--popover);color:var(--muted-foreground);border:1px solid var(--border);border-radius:13px;box-shadow:0 8px 24px #0005;font:400 13px/20px var(--font-sans);font-variation-settings:inherit}
+.codex-pt-menu button{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;height:28px;border:0;background:transparent;border-radius:7px;color:inherit;font:inherit;padding:4px 8px;text-align:left;cursor:pointer;outline:none}
+.codex-pt-menu button[aria-selected=true]{color:var(--foreground);font-weight:500}
+.codex-pt-menu button:is(:hover,:focus-visible){background:var(--secondary);color:var(--foreground)}
+.codex-pt-menu svg{flex:none}

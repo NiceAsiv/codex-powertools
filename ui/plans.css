@@ -1,0 +1,23 @@
+/* The original Ultra base and Ultra 5x/20x variants are mapped in build.mjs. */
+:is(.pt-acct-plan-mini,.pt-plan-badge,.pt-acct-avatar)[data-plan=pro100]{color:#e8c78c;border-color:#9c804e}
+:is(.pt-acct-plan-mini,.pt-plan-badge,.pt-acct-avatar)[data-plan=pro200]{color:#ffda86;border-color:#d4af61;box-shadow:inset 0 1px 0 #fff0c944,0 1px 4px #a5751a18}
+:is(.pt-acct-plan-mini,.pt-plan-badge,.pt-acct-avatar)[data-plan=pro500]{
+ border:1px solid transparent;
+ color:#ffe4a1;
+ background:linear-gradient(110deg,#171819,#303033 60%,#24211a) padding-box,
+ linear-gradient(115deg,#ad7526 0%,#f5cb76 18%,#fff4c2 35%,#cea04d 55%,#fff2af 78%,#c18b34 100%) border-box;
+ box-shadow:inset 0 1px 0 #fff0c955,0 1px 5px #9c691933;letter-spacing:normal
+}
+.pt-plan-badge[data-plan=pro500]{box-shadow:0 0 0 1px #d7b66e24,0 2px 12px #b9984c38,inset 0 1px 0 #fff0c955}
+.pt-acct-plan-mini[data-plan=pro500]::before{content:"";width:8px;height:10px;background:linear-gradient(135deg,#fffbe0,#ffc34c);clip-path:polygon(50% 0,64% 35%,100% 50%,64% 65%,50% 100%,36% 65%,0 50%,36% 35%)}
+.pt-acct-avatar[data-plan=pro100],.pt-acct-avatar[data-plan=pro200]{background:#202124}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=go]{background:#d6f7ed;color:#116653;border-color:#98dfcf}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=plus]{background:#e4ecff;color:#2855a9;border-color:#bed0fe}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=business]{background:#ede8ff;color:#5938a7;border-color:#cfc3f6}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=premium]{background:#373059;color:#f5eaff;border-color:#b79cfb}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=enterprise]{background:linear-gradient(110deg,#142232,#344860);color:#deefff;border-color:#7697bb}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=edu]{background:#d7f1ff;color:#165272;border-color:#99cfe2}
+:is(.pt-plan-badge,.pt-acct-plan-mini,.pt-acct-avatar)[data-plan=free]{color:var(--muted-foreground);background:var(--secondary);border-color:var(--border)}
+
+
+

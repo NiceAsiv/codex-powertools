@@ -1,0 +1,24 @@
+{
+  "name": "codex-powertools",
+  "private": true,
+  "scripts": {
+    "start": "node main.mjs",
+    "test": "node billing-test.mjs && node updates-test.mjs && node layout-test.mjs && node menu-test.mjs && node plans-test.mjs && node theme-test.mjs",
+    "build": "node build.mjs",
+    "extract": "node extract.mjs"
+  },
+  "dependencies": {
+    "acorn": "^8.19.2",
+    "esbuild": "^0.28.2",
+    "eslint-scope": "^9.1.3",
+    "playwright-core": "1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": "github:citizenll/codex-powertools",
+  "engines": {
+    "node": ">=22.14.0"
+  }
+}

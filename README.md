@@ -1,0 +1,87 @@
+# Codex PowerTools
+
+[![CI](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml/badge.svg)](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml) · [下载稳定版](https://github.com/citizenll/codex-powertools/releases/latest) · [更新日志](CHANGELOG.md) · [MIT](LICENSE)
+
+Windows 上的非官方 Codex 桌面增强工具。通过本机 CDP 在独立的桌面窗口挂载界面，保留应用安装文件。
+
+- 输入框附近显示上下文、生成速度和会话统计。
+- 侧边栏 **PowerTools** 打开六页管理面板，支持请求筛选、错误查看、项目统计、价格和额度估算。
+- 原生账户菜单顶部显示套餐、剩余额度和重置倒计时。账户操作交给原生菜单。
+- **设置 → 关于** 可离线查看版本历史，点击 **检查更新** 查询 GitHub 最新稳定版。
+
+## 交给 Agent 安装
+
+可以把这段话交给有本机 PowerShell 权限的 Agent。
+
+> 请阅读 https://github.com/citizenll/codex-powertools 的 README，按“安装发布版”检查环境、下载并校验 Windows 包，在独立目录启动，检查侧边栏 PowerTools 和设置中的版本。已有安装按更新流程处理。保留现有 Codex 窗口和用户数据。需要登录时交给我操作。
+
+## 安装发布版
+
+需要 Windows 10/11、已安装的 OpenAI.Codex 桌面应用、Node.js 22.14 或更高版本和 PowerShell。发布包已包含编译好的界面，无需 npm install、Git 或 GitHub 账号。使用普通用户权限。只在可信设备上开启调试。
+
+在 PowerShell 中执行以下命令。下载前确认仓库名，校验失败就停止。校验文件与压缩包来自同一发布页，可检查下载完整性。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+if (!(Get-AppxPackage OpenAI.Codex)) { throw 'Install Codex Desktop first' }
+if ([version](node -p process.versions.node) -lt [version]'22.14.0') { throw 'Install Node.js 22.14+' }
+$dir = Join-Path $env:LOCALAPPDATA 'CodexPowerTools'
+if (Test-Path $dir) { throw 'Directory exists. Follow the update instructions.' }
+$tmp = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory $tmp | Out-Null
+$url = 'https://github.com/citizenll/codex-powertools/releases/latest/download/codex-powertools-windows.zip'
+Invoke-WebRequest -UseBasicParsing $url -OutFile "$tmp\app.zip"
+Invoke-WebRequest -UseBasicParsing "$url.sha256" -OutFile "$tmp\hash.txt"
+if ((Get-FileHash "$tmp\app.zip" -Algorithm SHA256).Hash -ne (Get-Content "$tmp\hash.txt" -Raw).Trim()) { throw 'SHA256 mismatch' }
+Expand-Archive "$tmp\app.zip" $dir
+Set-Location $dir
+node --check main.mjs
+if ($LASTEXITCODE) { throw 'Check Node.js version' }
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\start.ps1
+```
+
+启动脚本会保持运行。首次打开可能需要在独立窗口登录。等待侧边栏出现 PowerTools，打开 **设置 → 关于** 核对版本。发起一次对话后检查底部统计。没有历史日志或额度事件时，部分字段会为空。再次使用时只需在安装目录执行 `.\start.ps1`。若系统阻止脚本，先核对文件及来源，遵守本机执行策略。
+
+## 更新、回退和卸载
+
+1. 在 PowerTools 的 **设置 → 关于** 检查版本、阅读日志。检查操作不会自动安装代码。
+2. 保存工作并关闭增强窗口，按 Ctrl+C 停止对应脚本。无需关闭其他 Codex 窗口。
+3. 在 PowerShell 执行以下命令。更新器仅接受该仓库的稳定版，校验 SHA-256 和包内版本，保留 work 目录。
+
+```powershell
+Set-Location (Join-Path $env:LOCALAPPDATA 'CodexPowerTools')
+.\update.ps1
+.\start.ps1
+```
+
+复制失败时脚本尝试恢复备份。需要手动回退时，停止增强窗口和脚本，将更新输出中的 backup 目录内容复制回安装目录。卸载时关闭增强窗口、停止脚本，确认无需保留独立的登录配置后再删除专用安装目录。保留原来的 Codex 数据目录。
+
+## 数据和限制
+
+- 使用独立的 work/cdp 配置目录和随机本机调试端口。本机其他进程可能通过调试端口控制该窗口。不要转发端口、共享 work、上传带私人内容的预览或日志。停止 Node 后仍需关闭增强窗口才能关闭调试端口。
+- 从 CODEX_HOME 或用户目录下的 .codex 读取 sessions 和模型缓存。界面在本机处理统计。刷新价格会访问 OpenAI 开发者文档，检查版本会访问 GitHub。两者都不需要粘贴令牌。
+- 速度根据日志时间间隔估算，费用使用模型参考价格，额度推算受窗口和可用历史影响。实际扣费与额度以服务端为准。桌面端更新可能改变 DOM 或启动路径。
+- 启动失败时检查 `Get-AppxPackage OpenAI.Codex` 和 `node -v`。出现 CDP unavailable 时先关闭独立窗口并在同一目录重试。请勿将端口暴露到局域网。
+
+## 源码开发
+
+Windows 环境安装 Node.js 22.14+、Git 和 Microsoft Edge。仓库已包含提取的上游组件，正常构建无需克隆原版。
+
+```powershell
+git clone https://github.com/citizenll/codex-powertools.git
+Set-Location codex-powertools
+npm ci
+npm run build
+npm test
+.\start.ps1
+```
+
+源码更新使用 `git pull --ff-only`、`npm ci` 和 `npm run build`，重新启动。开发用 `npm run extract` 与 `node sync-upstream.mjs` 需要相邻的 agy-powertools 源码，运行前请保存本地修改。
+
+## 维护者发布
+
+main 和 PR 触发 Windows 构建、Edge 测试及打包。可运行 `.\scripts\package.ps1` 本地检查 dist。发布时用 `npm version patch --no-git-tag-version` 更新清单，按 CHANGELOG.md 格式在顶部添加对应的二级标题和列表，提交并推送 main。测试通过后对该提交创建并推送 vX.Y.Z 标签。Actions 校验标签、版本和日志后发布 ZIP、SHA-256 文件和对应日志。
+
+## 致谢
+
+移植自 [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) 的面板、样式、统计逻辑和版本比较，保留 [原版 MIT 许可](lib/LICENSE-agy)。字体和图标许可见 ui/LICENSE-font 与 ui/LICENSE-icons。发布包附带 React、React DOM、Scheduler 许可。

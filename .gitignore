@@ -1,0 +1,10 @@
+work/
+node_modules/
+*.png
+preview.html
+
+dist/
+ui/management.js
+DASHBOARD-PLAN.md
+ALIGNMENT.md
+.env*
