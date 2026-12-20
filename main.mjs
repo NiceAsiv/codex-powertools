@@ -80,6 +80,7 @@ if(arg==='preview'){
  do{try{await tick()}catch(e){if(e.cause?.code==='ECONNREFUSED')break;console.error(e.message)}
  if(process.argv.includes('--once'))break
  await new Promise(r=>setTimeout(r,1800))}while(true)
+ await logs.terminate()
 }
 
 
