@@ -35,9 +35,9 @@ env.request=k=>k==='pricing.refresh'?action('pull'):Promise.reject(Error('不支
 function App({data,page,prices,filter}){
  
  const dash=useMemo(()=>{
- const requests=data.rows.map(([timestampMs,model,projectName,inputTokens,cacheReadTokens,outputTokens,thinkingTokens,durationMs,conversationId,id,cacheWriteTokens=0],i)=>{
+ const requests=data.rows.map(([timestampMs,model,projectName,inputTokens,cacheReadTokens,outputTokens,thinkingTokens,durationMs,conversationId,id,cacheWriteTokens=0,fast=false],i)=>{
  const p=rateFor(model,prices)
- return {id:id||String(i),timestampMs,model,projectName,projectPath:projectName,inputTokens,cacheReadTokens,outputTokens,thinkingTokens,durationMs,conversationId,status:'recorded',cacheHitPercent:100*cacheReadTokens/(inputTokens+cacheReadTokens||1),tps:durationMs?+(outputTokens*1000/durationMs).toFixed(1):null,costUsd:codexCost({model,inputTokens,cacheReadTokens,outputTokens,cacheWriteTokens},[p])}
+ return {fast,id:id||String(i),timestampMs,model,projectName,projectPath:projectName,inputTokens,cacheReadTokens,outputTokens,thinkingTokens,durationMs,conversationId,status:'recorded',cacheHitPercent:100*cacheReadTokens/(inputTokens+cacheReadTokens||1),tps:durationMs?+(outputTokens*1000/durationMs).toFixed(1):null,costUsd:codexCost({model,inputTokens,cacheReadTokens,outputTokens,cacheWriteTokens},[p])}
  })
  return {requests,pricing:{rates:[...new Set([...(data.catalog||[]).map(c=>c.model),...requests.map(r=>r.model)])].map(model=>rateFor(model,prices))},errors:data.errors.map(([timestampMs,projectName,error,conversationId,model],i)=>({timestampMs,projectName,error,conversationId,model,id:'err'+i,status:'error'}))}
  },[data,prices])
