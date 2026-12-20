@@ -31,3 +31,19 @@ h1,h2,h3,p{margin:0}table{border-collapse:collapse;color:inherit;font:inherit;fo
 .pt-page .pt-row.pt-muted>button:hover{background:var(--secondary)}
 .pt-page .pt-estimate>span{display:inline-flex;align-items:center;min-height:20.08px}
 .pt-codex-setting>.pt-row>div:first-child{display:flex;flex-direction:column;gap:2px}
+.pt-pref-group{display:flex;flex-direction:column;gap:8px}
+.pt-pref-group .pt-codex-setting>.pt-row>div:first-child{gap:0}
+.pt-pref-group .pt-codex-setting>.pt-row>.pt-about-head{display:inline-flex;flex-direction:row}
+.pt-pref-group .pt-muted{font-size:12px;line-height:18px}
+.pt-codex-switch{background:color-mix(in srgb,var(--foreground) 16%,transparent);border-radius:99px;flex:0 0 44px;height:24px;padding:4px}
+.pt-codex-switch::after{content:'';display:block;width:16px;height:16px;border-radius:50%;background:#fff;transition:transform .15s}
+.pt-codex-switch[aria-checked=true]{background:var(--primary)}
+.pt-codex-switch[aria-checked=true]::after{transform:translateX(20px)}
+.pt-page[data-motion=false] *,.pt-page[data-motion=false] *::after{transition:none!important;animation:none!important}
+.pt-pref-group a.pt-about-btn{color:var(--foreground);text-decoration:none}
+.pt-pref-group a.pt-about-btn:hover{text-decoration:underline}
+.pt-pref-group .pt-row{flex-wrap:nowrap}
+.pt-pref-group .pt-row>button{flex-shrink:0}
+.pt-pref-group .pt-row>.pt-about-head{flex-direction:row;gap:8px}
+.pt-pref-group .pt-row>.pt-about-actions{flex-direction:row}
+.pt-pref-group h3{margin:0}

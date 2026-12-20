@@ -38,6 +38,15 @@ if(!host){
  const listen=(event,fn)=>document.addEventListener(event,fn,{capture:true,signal:controller.signal})
  listen('pointerdown',e=>{if(!e.composedPath().includes(host))close()})
  listen('keydown',e=>{if(e.key==='Escape')close()})
+ const pref=document.createElement('style');root.append(pref)
+ function applyPrefs(){
+ let p={}
+ try{p=JSON.parse(localStorage.ptPreferences||'{}')}catch{}
+ const hidden=k=>p.enabled===false||p[k]===false
+ pref.textContent=(hidden('context')?'button:first-of-type{display:none}':'')+(hidden('speed')?'button:nth-of-type(2){display:none}':'')+(p.icons?'button span{display:none}':'')+(p.mono?'button{filter:grayscale(1)}':'')
+ if(active>=0)close()
+ }
+ applyPrefs();listen('pt-preferences',applyPrefs)
  const check=setInterval(()=>{if(!host.isConnected){controller.abort();clearInterval(check)}},1500)
  host.update=data=>{
  host.data=data

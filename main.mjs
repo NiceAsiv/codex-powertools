@@ -23,7 +23,7 @@ if(arg==='preview'){
  const b=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.innerText==='创建聊天分支'||(e.parentElement?.parentElement?.className?.includes?.('composer-control')&&/GPT|模型|model|Astra/i.test(e.innerText+' '+e.ariaLabel))))
  return {hidden:document.hidden,id,ready:!!b,live:document.getElementById('codex-power-tools')?.dataset.thread}}
  let last='',previous=''
- let checked='',news
+ let checked='',news,automatic,nextCheck=0
  async function tick(){
  const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(3000)})).json()
  const tab=targets.find(t=>t.type==='page'&&t.url.startsWith('app://-/index.html'))
@@ -39,6 +39,15 @@ if(arg==='preview'){
  ws.send(JSON.stringify({id:++seq,method:'Runtime.evaluate',params:{expression,returnByValue:true}}))})}
  if(!await run("!!document.getElementById('pt-entry')"))await run(panel)
  const query=await run("(()=>{globalThis.__ptAccount?.();const a=document.getElementById('pt-profile'),h=document.getElementById('pt-page');return h?{...h.dataset,request:h.dataset.request+(a?.dataset.request||'')}:a?{days:1,request:'profile'+(a.dataset.request||''),interval:90}:null})()")
+ if(Date.now()>nextCheck){
+ nextCheck=Date.now()+60000
+ const due=await run("globalThis.__ptUpdateDue?.()")
+ if(due)checkUpdates().then(info=>{automatic=info})
+ }
+ if(automatic){
+ await run("globalThis.__ptUpdateResult?.("+JSON.stringify(automatic)+")")
+ automatic=null
+ }
  if(query?.check&&query.check!==checked){
  checked=query.check
  const id=checked

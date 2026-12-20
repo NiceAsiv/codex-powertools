@@ -41,8 +41,11 @@ function App({data,page,prices,filter}){
  })
  return {requests,pricing:{rates:[...new Set([...(data.catalog||[]).map(c=>c.model),...requests.map(r=>r.model)])].map(model=>rateFor(model,prices))},errors:data.errors.map(([timestampMs,projectName,error,conversationId,model],i)=>({timestampMs,projectName,error,conversationId,model,id:'err'+i,status:'error'}))}
  },[data,prices])
- env.options=()=>({language:"zh-CN",overviewRange:initial.preset||"today"});env.change=({overviewRange:v})=>action("range",v);configure(env,data.quota,()=>action("refresh",0));const cap=env.capabilities();env.capabilities=()=>({...cap,models:(data.catalog||[]).flatMap(m=>m.efforts.map(e=>({modelId:m.model+" ("+e+")"})))});const [,force]=R.useReducer(n=>n+1,0);env.redraw=force;const tab=['overview','requests','errors','quota','pricing','settings'][page]
- return <><style>{css+tipCSS+theme+menuCSS+accountCSS+basePlanCSS+planCSS}</style><div className="pt-page" data-page-tab={tab} data-sticky-filter={page<3?'true':undefined}>
+ env.options=()=>({language:"zh-CN",overviewRange:initial.preset||"today"});env.change=({overviewRange:v})=>action("range",v);configure(env,data.quota,()=>action("refresh",0));const cap=env.capabilities();env.capabilities=()=>({...cap,models:(data.catalog||[]).flatMap(m=>m.efforts.map(e=>({modelId:m.model+" ("+e+")"})))});const [,force]=R.useReducer(n=>n+1,0);env.redraw=force;
+ R.useEffect(()=>{document.addEventListener('pt-preferences',force);return ()=>document.removeEventListener('pt-preferences',force)},[])
+ const options=prefs()
+ const tab=['overview','requests','errors','quota','pricing','settings'][page]
+ return <><style>{css+tipCSS+theme+menuCSS+accountCSS+basePlanCSS+planCSS}</style><div className="pt-page" data-motion={options.motion} style={options.systemFont?{"--font-sans":"system-ui",fontFamily:"system-ui"}:{}} data-page-tab={tab} data-sticky-filter={page<3?'true':undefined}>
  <div className="pt-header-wrap" data-testid="agy-management-header"><header className="pt-header"><h1><span className="pt-heading-icon">{icon('tune',18)}</span>Powertools</h1><div className="pt-toolbar">
  <Tabs testId="agy-page-tabs" value={String(page)} onChange={v=>action('page',v)} items={['概览','请求事件','错误事件','账号与额度','价格','设置'].map((v,i)=>[String(i),v])}/>
  <Refresh testId="agy-refresh-dashboard" onClick={()=>action('refresh',0)}/><button title="关闭" onClick={()=>action('close',0)}>{icon('close',18)}</button></div></header></div>
@@ -56,3 +59,27 @@ return {update,close:()=>{controller.abort();root.unmount()}}
 
 
 
+
+const defaults={enabled:true,systemFont:false,motion:true,sidebar:true,context:true,speed:true,icons:false,mono:false,privateName:false,accountCard:true,days:1,interval:15,auto:true,diagnostics:false}
+function prefs(){
+ try{return {...defaults,...JSON.parse(localStorage.ptPreferences||'{}'),days:Number(localStorage.ptDays)||1,interval:Number(localStorage.ptInterval??15)}}catch{return defaults}
+}
+globalThis.__ptUpdateDue=()=>{
+ if(!prefs().auto)return false
+ const now=Date.now()
+ if(now-Number(localStorage.ptLastCheck||0)<43200000)return false
+ localStorage.ptLastCheck=now
+ return true
+}
+globalThis.__ptUpdateResult=info=>{
+ if(info.error)return
+ globalThis.__ptNews=info
+ localStorage.ptNews=JSON.stringify({version,info})
+ localStorage.ptLastCheck=Date.now()
+ document.dispatchEvent(new Event('pt-news'))
+}
+globalThis.__ptNews=null
+try{
+ const cached=JSON.parse(localStorage.ptNews||'null')
+ if(cached?.version===version)globalThis.__ptNews=cached.info
+}catch{}

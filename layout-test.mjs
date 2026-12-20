@@ -29,7 +29,13 @@ for(const mode of ['light','dark']){
  }
  if(page===4)assert.deepEqual(await styles('.pt-price-controls>button'),['14px','450','20px','0px 10px',28])
  if(page===5){
- await p.getByText('关于',{exact:true}).first().click({timeout:3000})
+ assert.equal(await p.locator('.pt-settings-tabs button').count(),6)
+ for(const tab of await p.locator('.pt-settings-tabs button').all()){
+ await tab.click({timeout:3000})
+ assert.equal(await p.locator('.pt-about-ver').count(),1)
+ }
+ await p.locator('[role=switch]').first().click()
+ assert.equal(await p.locator('[role=switch]').first().getAttribute('aria-checked'),'true')
  assert.ok(await p.getByText('更新日志',{exact:true}).isVisible())
  assert.equal(await p.locator('.codex-pt-menu:visible').count(),0)
  await p.locator('.pt-settings-search input').fill('自动刷新')

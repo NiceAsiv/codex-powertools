@@ -12,7 +12,7 @@ function nativeMenu(settings=false){
  if(settings)setTimeout(()=>[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(e=>/^(设置|Settings)/.test(e.innerText))?.click(),160)
 }
 function configure(env,q,refresh){
- env.estimates=()=>q?.estimates||[];const name=nativeButton()?.textContent?.trim()||'Codex'
+ env.estimates=()=>q?.estimates||[];const name=prefs().privateName?'••••':nativeButton()?.textContent?.trim()||'Codex'
  const plan=String(q?.plan||'Codex').replace(/^promax$/i,'Pro Max')
  const tier={name:plan,id:q?.plan||plan}
  const groups=q?[{displayName:'Codex',buckets:q.windows.filter(w=>[300,10080].includes(w[1])).map(([v,min,reset])=>({bucketId:min===10080?'codex-weekly':'codex-5h',window:min===10080?'weekly':'5h',remainingFraction:1-v/100,resetTimeMs:reset*1000}))}]:[]
@@ -64,7 +64,12 @@ globalThis.__ptAccount=q=>{
  let card,key
  function sync(){
  const menu=document.getElementById(b.getAttribute('aria-controls'))
- const item=menu?.querySelector('[data-testid=workspace-switcher-trigger]')?.closest('[role=menuitem]')
+ const opt=prefs()
+ const visible=opt.enabled&&opt.sidebar
+ el.style.display=visible?'block':'none'
+ b.style.position=visible?'absolute':''
+ b.style.opacity=visible?'0':''
+ const item=opt.enabled&&opt.accountCard&&menu?.querySelector('[data-testid=workspace-switcher-trigger]')?.closest('[role=menuitem]')
  if(card&&card.host.parentElement!==item){card.remove();card=null}
  if(!item||card)return
  item.querySelector(':scope > [data-pt-native-card]')?.remove()
@@ -87,11 +92,13 @@ globalThis.__ptAccount=q=>{
  const observer=new MutationObserver(sync)
  observer.observe(b,{attributes:true,attributeFilter:['aria-controls','aria-expanded']})
  el.update=data=>{
- const next=JSON.stringify([b.textContent,data])
+ const next=JSON.stringify([b.textContent,data,prefs()])
  if(next!==key){key=next;el.data=data;label.draw();card?.draw()}
  sync()
  }
- globalThis.__ptReleaseProfile=()=>{observer.disconnect();card?.remove();label.remove()}
+ const redraw=()=>el.update(el.data)
+ document.addEventListener('pt-preferences',redraw)
+ globalThis.__ptReleaseProfile=()=>{document.removeEventListener('pt-preferences',redraw);observer.disconnect();card?.remove();label.remove()}
  }
  if(q!==undefined||!el.data)el.update(q)
 }
