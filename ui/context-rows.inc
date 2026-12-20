@@ -52,6 +52,7 @@
                 h('span', { key: 'pct', className: 'text-foreground text-right whitespace-nowrap', style: { minWidth: '3.4em' } }, c.percent == null ? '-' : `${Number(c.percent).toFixed(1)}%`)
               ];
               const rowProps = {
+                title: c.tokens.toLocaleString('en-US')+' Token',
                 key: expandable ? `${rowKey}-btn` : rowKey,
                 className: `agy-ctx-row${expandable ? ' agy-ctx-row-expandable' : ''} flex items-center gap-2.5 text-compact tabular-nums`,
                 'data-testid': `agy-ctx-row-${rowKey}`,
@@ -72,8 +73,9 @@
                 isExpanded && h('div', {
                   className: 'agy-ctx-children flex flex-col gap-0.5',
                   'data-testid': `agy-ctx-children-${rowKey}`
-                }, ...childItems.map((child, childIdx) => h('div', {
+                }, rowKey==='其他开销'&&d.detail.complete&&h('small',{className:'pt-residual-note'},'按相邻请求净变化估算。首轮包含初始上下文；含图差额并非纯图片用量。推理为累计输出记录，不代表全部保留。'+(d.detail.adjusted?'负差已按比例抵扣。':'')), ...childItems.map((child, childIdx) => h('div', {
                   key: `${rowKey}-child-${childIdx}-${child.label}`,
+                  title: child.label+' · '+child.tokens.toLocaleString('en-US')+' Token',
                   className: 'agy-ctx-child-row flex items-center gap-2.5 tabular-nums',
                   'data-testid': `agy-ctx-child-${rowKey}-${childIdx}`
                 },

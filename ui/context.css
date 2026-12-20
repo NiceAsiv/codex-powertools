@@ -13,3 +13,5 @@
 #context-details .text-right{text-align:right}
 #context-details .agy-ctx-child-row{min-height:20px}
 #context-details .agy-ctx-row:focus-visible{background:var(--secondary)}
+
+#context-details .pt-residual-note{display:block;font-size:11px;line-height:16px;color:var(--muted);margin:4px 0 6px;white-space:normal}

@@ -112,7 +112,7 @@ const {last:l,window:w,series:a}=d,k=x=>x>=1e6?(x/1e6).toFixed(2)+'M':x>=1000?(x
 if(!n){
  const detailed=d.detail&&globalThis.__ptBreakdown
  el.innerHTML=`<div>上下文窗口<em>已压缩 ${d.compact} 次</em></div><div><b>已使用 ${pct(l.total_tokens/w*100)}</b>${k(l.total_tokens)} / ${k(w)}</div>`+
- (detailed?'<div id="context-details"></div>':group([['输入',l.input_tokens,blue],['输出',l.output_tokens,'#9b62ee'],['剩余空间',Math.max(0,w-l.total_tokens),'#29292e']],w))+'<hr>输入缓存'+group([['缓存复用上下文',l.cached_input_tokens,blue],['本次新增输入',l.input_tokens-l.cached_input_tokens,gold]],l.input_tokens||1)+'<hr><small>'+(detailed?'分类为本地估算 · '+(d.detail.scaled?'已按实际总量等比校准':'未归类部分计入其他开销'):'按最近一次请求的输入和输出估算')+'</small>'
+ (detailed?'<div id="context-details"></div>':group([['输入',l.input_tokens,blue],['输出',l.output_tokens,'#9b62ee'],['剩余空间',Math.max(0,w-l.total_tokens),'#29292e']],w))+'<hr>输入缓存'+group([['缓存复用上下文',l.cached_input_tokens,blue],['本次新增输入',l.input_tokens-l.cached_input_tokens,gold]],l.input_tokens||1)+'<hr><small>'+(detailed?'分类为本地估算 · '+(d.detail.scaled?'已按实际总量等比校准':'其他开销按请求差额拆分'):'按最近一次请求的输入和输出估算')+'</small>'
  if(detailed)el.breakdown=globalThis.__ptBreakdown(el,d,k)
  el.scrollTop=scroll
  return
