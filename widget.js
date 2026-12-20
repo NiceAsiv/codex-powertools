@@ -6,18 +6,50 @@ if(host&&(!host.dataset.more||host.parentElement!==anchor)){host.remove();host=n
 if(!host){
  host=document.createElement('span');host.id=id;host.dataset.more="1";anchor.append(host)
  const root=host.attachShadow({mode:'open'})
+ // Ring and SpeedIcon from agy-powertools native-ui.js, MIT. See lib/LICENSE-agy.
+ function h(tag,attrs,...children){
+ const node=document.createElementNS('http://www.w3.org/2000/svg',tag)
+ for(const [key,value] of Object.entries(attrs)){
+ if(key==='style')Object.assign(node.style,value)
+ else if(key!=='className')node.setAttribute(key==='viewBox'?key:key.replace(/[A-Z]/g,m=>'-'+m.toLowerCase()),value)
+ }
+ node.append(...children)
+ return node
+ }
+    function Ring({ percent, size = 16 }) {
+      return h('svg', { width: size, height: size, viewBox: '0 0 18 18', className: 'shrink-0 -rotate-90', 'aria-hidden': true },
+        h('circle', { cx: 9, cy: 9, r: 6.5, fill: 'none', stroke: 'currentColor', strokeOpacity: 0.2, strokeWidth: 2 }),
+        h('circle', { cx: 9, cy: 9, r: 6.5, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeDasharray: 40.84,
+          strokeDashoffset: 40.84 * (1 - Math.min(100, Math.max(0, percent || 0)) / 100) }));
+    }
+    function SpeedIcon({ tps }) {
+      // Circular dashboard dial inspired by Remix Icon dashboard-2-line, matched 1:1 to Ring (16x16 circle).
+      // Logarithmic scale keeps ~47 tok/s near center (0 deg) while still differentiating 100-240+ tok/s models.
+      const deg = tps == null
+        ? -80
+        : Math.round(Math.max(-105, Math.min(105, -105 + (Math.log1p(Math.max(0, Number(tps)) / 15) / Math.log1p(240 / 15)) * 210)));
+      return h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeLinecap: 'round', strokeLinejoin: 'round', className: 'shrink-0', 'aria-hidden': true },
+        h('circle', { cx: 12, cy: 12, r: 9.1, strokeWidth: 2.15 }),
+        h('path', { d: 'M7.7 16.3a6.1 6.1 0 1 1 8.6 0', strokeWidth: 1.55, strokeOpacity: 0.35 }),
+        h('line', { x1: 12, y1: 12.2, x2: 12, y2: 6.4, strokeWidth: 2, style: { transformOrigin: '12px 12.2px', transform: `rotate(${deg}deg)`, transition: 'transform 220ms ease-out' } }),
+        h('circle', { cx: 12, cy: 12.2, r: 1.5, fill: 'currentColor', stroke: 'none' }));
+    }
  root.innerHTML=`<style>
- :host{display:inline-flex;align-items:center;gap:4px;flex:none;font:12px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#999aa4;font-variant-numeric:tabular-nums}
- *{box-sizing:border-box}button{display:flex;align-items:center;gap:7px;padding:5px 7px;border:none;background:none;font:inherit;color:inherit;font-weight:600;border-radius:7px;cursor:pointer}button:hover,button.on{background:#8882;color:#eee}
- i{width:14px;height:14px;border-radius:50%;background:conic-gradient(currentColor var(--used),#6667 0);mask:radial-gradient(circle,transparent 47%,black 50%)}
+ :host{display:inline-flex;align-items:center;gap:2px;flex:none;color-scheme:inherit;--fg:light-dark(#0a0a0c,#fafafa);--muted:light-dark(#71717a,#92939e);--success:light-dark(#58983f,#89cf6a);--warning:light-dark(#ac830b,#edbe4b);--error:light-dark(#f05151,#ef4747);--secondary:light-dark(rgb(10 10 12/.06),#1e1e22);font:350 12px/16px "Google Sans Flex",system-ui,sans-serif;color:var(--muted);font-variant-numeric:tabular-nums;font-variation-settings:"wdth" 92}
+ *{box-sizing:border-box}
+ button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;height:28px;border:0;background:transparent;color:var(--tone,var(--muted));font:inherit;font-variation-settings:inherit;white-space:nowrap;border-radius:9999px;cursor:pointer;transition:color .15s,background-color .15s}
+ button:is(:hover,:focus-visible,.on){background:var(--secondary);color:var(--tone,var(--fg))}
+ button span{font-variant-numeric:tabular-nums}
+ button:first-of-type svg{transform:rotate(-90deg)}
  section{position:fixed;inset:auto;margin:0;background:#141418;color:#96969f;border:1px solid #303036;box-shadow:0 10px 32px #0006;border-radius:13px;padding:10px 12px;width:288px;max-width:96vw;overflow:auto;scrollbar-width:thin}
  div{display:flex;align-items:center;justify-content:space-between;min-height:24px;gap:7px}b{color:#ededf0;font-weight:600}small{font-size:11px}hr{border:0;border-top:1px solid #ffffff10;margin:10px -12px}em{background:#27272c;border-radius:5px;padding:1px 6px;font:11px/16px inherit;font-style:normal}
  article{margin:7px 0 5px;background:#1b1b20;border:1px solid #2b2b31;border-radius:9px;padding:5px 9px;font-size:11px}
  svg{display:block}article svg{width:100%;cursor:crosshair}footer{border-top:1px solid #ffffff10;padding-top:4px}label{flex:1;color:#cccdd4}strong{width:46px;text-align:right;color:#ddd}u{width:9px;height:9px;border-radius:3px}aside{height:7px;border-radius:5px;background:#29292e;overflow:hidden;display:flex;gap:1px;margin:6px 0 9px}aside span{height:100%}
  details{padding-left:18px}summary{display:flex;align-items:center;gap:7px;margin-left:-24px;padding:6px 7px;border-radius:7px;cursor:pointer;user-select:none;color:#eee;font-weight:600}summary:hover,summary:focus-visible{background:#202025}summary::after{content:"";width:4px;height:4px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg)}details[open]>summary::after{transform:rotate(45deg)}details details{padding-left:9px}details details summary{color:#9999a3;font-weight:400;margin-left:-16px}details details summary::after{order:-1}summary small{margin-left:auto}details div{overflow-wrap:anywhere}details b{white-space:nowrap}
  section{background:var(--color-surface-tertiary,light-dark(#fff,#141418));color:var(--color-text-secondary,light-dark(#555,#aaa));border-color:color-mix(in srgb,currentColor 25%,transparent)}section b,section strong,section summary,section label{color:var(--color-text-primary,light-dark(#171717,#eee))}section article,section em,section aside,section summary:hover{background:var(--color-surface-secondary,light-dark(#eee,#242429));border-color:transparent}section hr{border-color:color-mix(in srgb,currentColor 18%,transparent)}
-</style><button aria-label="上下文窗口"><i></i><span></span></button><button aria-label="会话统计"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6.5"/><path d="M4 9a4 4 0 0 1 8 0M8 10l3-4"/></svg><span></span></button><section popover="manual"></section>`
+</style><button aria-label="上下文窗口"><span></span></button><button aria-label="会话统计"><span></span></button><section popover="manual"></section>`
  const buttons=[...root.querySelectorAll('button')],panel=root.querySelector('section')
+ let muted=false
  let active=-1,pinned=false,timer
  function close(){panel.hidePopover();active=-1;pinned=false;buttons.forEach(b=>b.className='')}
  function show(n){
@@ -42,18 +74,25 @@ if(!host){
  function applyPrefs(){
  let p={}
  try{p=JSON.parse(localStorage.ptPreferences||'{}')}catch{}
+ muted=p.mono
  const hidden=k=>p.enabled===false||p[k]===false
- pref.textContent=(hidden('context')?'button:first-of-type{display:none}':'')+(hidden('speed')?'button:nth-of-type(2){display:none}':'')+(p.icons?'button span{display:none}':'')+(p.mono?'button{filter:grayscale(1)}':'')
- if(active>=0)close()
+ pref.textContent=(hidden('context')?'button:first-of-type{display:none}':'')+(hidden('speed')?'button:nth-of-type(2){display:none}':'')+(p.icons?'button span{display:none}button{width:28px;padding:0}':'')
+ if(active>=0)close();if(host.data)host.update(host.data)
  }
  applyPrefs();listen('pt-preferences',applyPrefs)
  const check=setInterval(()=>{if(!host.isConnected){controller.abort();clearInterval(check)}},1500)
  host.update=data=>{
  host.data=data
  const pct=data.last.total_tokens/data.window*100,s=data.series.at(-1).speed
- buttons[0].style.setProperty('--used',pct+'%')
+ const ring=Ring({percent:pct})
+ buttons[0].querySelector('svg')?.remove();buttons[0].prepend(ring)
+ const dial=SpeedIcon({tps:s}),old=buttons[1].querySelector('svg')
+ if(old)old.querySelector('line').style.transform=dial.querySelector('line').style.transform
+ else buttons[1].prepend(dial)
+ const colors=[pct>=95?'error':pct>=80?'warning':null,s>=60?'success':s<25?'warning':null]
+ buttons.forEach((btn,i)=>btn.style.setProperty('--tone',!muted&&colors[i]?'var(--'+colors[i]+')':''))
  buttons[0].querySelector('span').textContent=pct.toFixed(1)+'%'
- buttons[1].style.color=s<20?'#e7b425':'#7ab767'
+
  buttons[1].querySelector('span').textContent=s.toFixed(1)+' tok/s'
  if(active>=0)show(active)
  }

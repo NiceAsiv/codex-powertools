@@ -57,3 +57,6 @@ h1,h2,h3,p{margin:0}table{border-collapse:collapse;color:inherit;font:inherit;fo
 .pt-change-item strong{font-size:14px;font-weight:550;line-height:20px}
 .pt-change-item ul{display:grid;gap:4px;margin:7px 0 0;padding-left:18px;list-style:disc;font-size:13px;line-height:20px}
 .pt-change-item li::marker{color:var(--muted-foreground)}
+.pt-install{height:28px;padding:0 12px;border-radius:999px;background:var(--primary);color:var(--primary-foreground);font-weight:450}
+.pt-install:disabled{opacity:.7;cursor:wait}
+.pt-pref-group .pt-row>.pt-about-actions{flex-wrap:wrap;gap:6px}

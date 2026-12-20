@@ -9,6 +9,8 @@ entry.style.cssText='display:flex;gap:9px;align-items:center;padding-inline:9px;
 entry.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-linecap="round"><path d="M2 4h3m3 0h6M2 8h7m3 0h2M2 12h2m3 0h7"/><circle cx="6.5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/></svg>PowerTools'
 base.after(entry)
 entry.onclick=async()=>{
+ const resume=globalThis.__ptResume
+ delete globalThis.__ptResume
  if(entry.busy)return
  entry.busy=true
  try{
@@ -35,7 +37,9 @@ entry.onclick=async()=>{
  if(under&&!floating)under.inert=true
  const shadow=host.attachShadow({mode:'open'})
 
- let page=0,filter=null,prices={},data,view,preset='today'
+ let {page=0,filter=null,prices={},data,preset='today'}=resume||{}
+ let view
+ host.snapshot=()=>({page,filter,prices,data,preset})
  const days=()=>Number(host.dataset.days)
  function request(n){host.dataset.days=n;host.dataset.request=Date.now()}
  function render(){
@@ -47,7 +51,7 @@ entry.onclick=async()=>{
  if(k==='check')return new Promise(resolve=>{
  const timer=setTimeout(()=>finish({error:'检查超时，请确认启动脚本仍在运行'}),22000)
  function finish(info){clearTimeout(timer);delete host.dataset.check;delete host.onNews;resolve(info)}
- host.onNews=finish;host.dataset.check=crypto.randomUUID()
+ host.dataset.channel=v==='beta'?'beta':'stable';host.onNews=finish;host.dataset.check=crypto.randomUUID()
  })
  if(k==='close'){if(label)label.textContent=original;if(under&&!floating)under.inert=false;view?.close();host.remove();return}
  if(k==='pull')return new Promise((resolve,reject)=>{host.dataset.pull='1';host.done=missing=>{delete host.dataset.pull;host.done=null;missing.length?reject(Error('未更新，保留缓存价格：'+missing.join(', '))):resolve()};request(days())})
@@ -62,7 +66,10 @@ entry.onclick=async()=>{
  host.dataset.interval=localStorage.ptInterval||'15'
  shadow.innerHTML='<p style="color:#999;padding:24px">PowerTools · 正在读取本机用量…</p>'
  host.receive=d=>{if(d.days!==days())return;host.done?.(d.missing||[d.error]);if(d.error){if(!view)shadow.textContent=d.error;return}prices=d.prices||{};data=d;render()}
- request(Number(localStorage.ptDays)||1)
+ if(data)render()
+ if(resume){const ready=setInterval(()=>{if(shadow.querySelector('.pt-page')||!host.isConnected){globalThis.__ptRestoring=false;clearInterval(ready)}},150)}
+ request(data?.days||Number(localStorage.ptDays)||1)
  }finally{entry.busy=false}
 }
+if(globalThis.__ptResume)entry.click()
 })()

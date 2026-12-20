@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "start": "node main.mjs",
-    "test": "node billing-test.mjs && node updates-test.mjs && node layout-test.mjs && node menu-test.mjs && node plans-test.mjs && node theme-test.mjs",
+    "test": "node billing-test.mjs && node updates-test.mjs && node hot-test.mjs && node rollback-test.mjs && node widget-test.mjs && node layout-test.mjs && node menu-test.mjs && node plans-test.mjs && node theme-test.mjs",
     "build": "node build.mjs",
     "extract": "node extract.mjs"
   },
@@ -15,7 +15,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "MIT",
   "repository": "github:citizenll/codex-powertools",
   "engines": {

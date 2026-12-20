@@ -38,7 +38,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: windows
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Codex PowerTools $GITHUB_REF_NAME" --notes-file notes.md *.zip *.sha256
+      - shell: bash
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "Codex PowerTools $GITHUB_REF_NAME" --notes-file notes.md "${args[@]}" *.zip *.sha256
         env:
           GH_TOKEN: ${{ github.token }}
 

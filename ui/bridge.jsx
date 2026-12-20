@@ -60,21 +60,21 @@ return {update,close:()=>{controller.abort();root.unmount()}}
 
 
 
-const defaults={enabled:true,systemFont:false,motion:true,sidebar:true,context:true,speed:true,icons:false,mono:false,privateName:false,accountCard:true,days:1,interval:15,auto:true,diagnostics:false}
+const defaults={enabled:true,systemFont:false,motion:true,sidebar:true,context:true,speed:true,icons:false,mono:false,privateName:false,accountCard:true,days:1,interval:15,auto:true,channel:"stable",autoInstallUpdates:false,diagnostics:false}
 function prefs(){
  try{return {...defaults,...JSON.parse(localStorage.ptPreferences||'{}'),days:Number(localStorage.ptDays)||1,interval:Number(localStorage.ptInterval??15)}}catch{return defaults}
 }
 globalThis.__ptUpdateDue=()=>{
- if(!prefs().auto)return false
+ const {enabled,auto,channel}=prefs();if(!enabled||!auto)return false
  const now=Date.now()
  const interval=globalThis.__ptNews?.status==='ahead'?300000:43200000
- if(localStorage.ptCheckedVersion===version&&now-Number(localStorage.ptLastCheck||0)<interval)return false
- localStorage.ptCheckedVersion=version
+ if(localStorage.ptChannel===channel&&localStorage.ptCheckedVersion===version&&now-Number(localStorage.ptLastCheck||0)<interval)return false
+ localStorage.ptChannel=channel;localStorage.ptCheckedVersion=version
  localStorage.ptLastCheck=now
- return true
+ return channel
 }
 globalThis.__ptUpdateResult=info=>{
- if(info.error)return
+ if(info.error||info.channel!==prefs().channel)return
  globalThis.__ptNews=info
  localStorage.ptNews=JSON.stringify({version,info})
  localStorage.ptLastCheck=Date.now()
@@ -83,5 +83,18 @@ globalThis.__ptUpdateResult=info=>{
 globalThis.__ptNews=null
 try{
  const cached=JSON.parse(localStorage.ptNews||'null')
- if(cached?.version===version&&cached.info?.status&&Date.now()-Number(localStorage.ptLastCheck||0)<43200000)globalThis.__ptNews=cached.info
+ if(cached?.info?.channel===prefs().channel&&cached?.version===version&&cached.info?.status&&Date.now()-Number(localStorage.ptLastCheck||0)<43200000)globalThis.__ptNews=cached.info
 }catch{}
+globalThis.__ptVersion=version
+globalThis.__ptJob=null
+globalThis.__ptCommand=null
+globalThis.__ptProgress=state=>{
+ globalThis.__ptJob=state
+ document.dispatchEvent(new Event('pt-progress'))
+}
+globalThis.__ptUpdateSnapshot=()=>{
+ const {enabled,auto,channel,autoInstallUpdates}=prefs()
+ const {tag,newer,installable,channel:source}=globalThis.__ptNews||{}
+ return {options:{enabled,auto,channel,autoInstallUpdates},info:{tag,newer,installable,channel:source},command:globalThis.__ptCommand,
+ busy:!!document.querySelector('[data-testid="stop-button"],button[aria-label*="停止生成"],button[aria-label*="停止响应"],button[aria-label*="Stop generating"],[data-thread-status="running"]')}
+}

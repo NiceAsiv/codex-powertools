@@ -1,97 +1,64 @@
-import {checkUpdates} from './lib/updates.mjs'
 import {Worker} from 'node:worker_threads'
-import {stats,locate} from './stats.mjs'
 import fs from 'node:fs'
+import path from 'node:path'
 import {fileURLToPath} from 'node:url'
-process.chdir(fileURLToPath(new URL('.',import.meta.url)))
-const widget=fs.readFileSync('widget.js','utf8').trim()
-const arg=process.argv[2]
-if(arg==='preview'){
- const d=stats(locate(process.argv[3]))
- if(!d)throw Error('未找到请求数据')
- fs.writeFileSync('preview.html',`<!doctype html><meta charset=utf-8><title>Codex PowerTools</title><style>body{background:#0c0c0e;color:#999;font:13px system-ui;margin:0}main{position:fixed;bottom:5vh;left:50%;transform:translateX(-50%);width:min(680px,94vw)}article{background:#19191c;border:1px solid #343437;border-radius:20px;padding:16px}nav{display:flex;align-items:center;gap:12px;margin-top:32px}span{margin-left:auto}p{text-align:center;font-size:12px}</style><main><article>向 Codex 发送消息…<nav>＋　 Codex ﹀<span></span></nav></article><p>会话快照预览　·　悬停上下文百分比，点击速度查看趋势</p></main><script>${widget}(${JSON.stringify(d).replaceAll('<','\\u003c')},document.querySelector('nav'));document.querySelector('#codex-power-tools').shadowRoot.querySelectorAll('button')[1].click()</script>`)
-}else{
- const port=Number(arg||9222)
+import {current,compareVersions,validTag} from './lib/updates.mjs'
 
- const panel=fs.readFileSync('ui/management.js','utf8')+';\n'+fs.readFileSync('ui/panel.js','utf8').trim()
- const logs=new Worker(new URL('./lib/logs.mjs',import.meta.url))
- logs.unref()
- let pending=false,result=null,stamp='',sent='',at=0
- logs.on('message',d=>{result=d;pending=false})
- logs.on('error',e=>console.error(e.message))
- const probe=()=>{const id=document.querySelector('[data-app-action-sidebar-thread-active=true]')?.dataset.sidebarArchiveThreadId
- const b=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.innerText==='创建聊天分支'||(e.parentElement?.parentElement?.className?.includes?.('composer-control')&&/GPT|模型|model|Astra/i.test(e.innerText+' '+e.ariaLabel))))
- return {hidden:document.hidden,id,ready:!!b,live:document.getElementById('codex-power-tools')?.dataset.thread}}
- let last='',previous=''
- let checked='',news,automatic,nextCheck=0
- async function tick(){
- const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(3000)})).json()
- const tab=targets.find(t=>t.type==='page'&&t.url.startsWith('app://-/index.html'))
- if(!tab)return
- const ws=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+tab.id)
- const timer=setTimeout(()=>ws.close(),8000)
- try{
- await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=()=>no(Error('连接失败'))})
- let seq=0
- function run(expression){return new Promise((ok,no)=>{
- ws.onclose=()=>no(Error('已断开'))
- ws.onmessage=e=>{let m=JSON.parse(e.data);if(m.id===seq)m.result?.exceptionDetails?no(Error(m.result.exceptionDetails.exception?.description)):ok(m.result?.result.value)}
- ws.send(JSON.stringify({id:++seq,method:'Runtime.evaluate',params:{expression,returnByValue:true}}))})}
- if(!await run("!!document.getElementById('pt-entry')"))await run(panel)
- const query=await run("(()=>{globalThis.__ptAccount?.();const a=document.getElementById('pt-profile'),h=document.getElementById('pt-page');return h?{...h.dataset,request:h.dataset.request+(a?.dataset.request||'')}:a?{days:1,request:'profile'+(a.dataset.request||''),interval:90}:null})()")
- if(Date.now()>nextCheck){
- nextCheck=Date.now()+60000
- const due=await run("globalThis.__ptUpdateDue?.()")
- if(due)checkUpdates().then(info=>{automatic=info})
- }
- if(automatic){
- await run("globalThis.__ptUpdateResult?.("+JSON.stringify(automatic)+")")
- automatic=null
- }
- if(query?.check&&query.check!==checked){
- checked=query.check
- const id=checked
- checkUpdates().then(info=>{if(id===checked)news={id,info}})
- }
- if(news&&news.id===query?.check){
- await run("document.getElementById('pt-page')?.onNews?.("+JSON.stringify(news.info)+")")
- news=null
- }
- if(query&&[1,2,7,30].includes(+query.days)){
- const current=tab.id+query.request
- if(result&&stamp===current&&sent!==at){
- await run("globalThis.__ptAccount?.("+JSON.stringify(result.quota||null)+")")
- if(!query.request.startsWith('profile'))await run("document.getElementById('pt-page')?.receive("+JSON.stringify(result)+")")
- sent=at
- }
- if(!pending&&(stamp!==current||(+query.interval>=15&&Date.now()-at>=query.interval*1000))){
- stamp=current;at=Date.now();pending=true;result=null;logs.postMessage({days:+query.days,refreshPrices:query.pull==='1'})
- }
- }
- const state=await run('('+probe+')()')
- if(state.hidden)return; const file=state.id&&locate(state.id)
- if(!file||!state.ready){if(state.live)await run("document.getElementById('codex-power-tools')?.remove()");return}
- const key=file+fs.statSync(file).mtimeMs
- if(key===last&&state.live===state.id)return
- const data=stats(file)
- if(!data)return
- const mounted=await run(`(()=>{if((${probe})().id!==${JSON.stringify(state.id)})return
- const b=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.innerText==='创建聊天分支'||(e.parentElement?.parentElement?.className?.includes?.('composer-control')&&/GPT|模型|model|Astra/i.test(e.innerText+' '+e.ariaLabel))))
- const a=b.parentElement;
- ${widget}(${JSON.stringify(data)},a)
- const h=document.getElementById('codex-power-tools')
- h.dataset.thread=${JSON.stringify(state.id)}
- h.style.cssText='pointer-events:auto;flex-shrink:0'
- return [h.getBoundingClientRect().toJSON(),b.getBoundingClientRect().toJSON()]})()`)
- if(mounted){last=key;if(previous!==state.id)console.log('Mounted',state.id,mounted);previous=state.id}
- }finally{clearTimeout(timer);ws.close()}
- }
- do{try{await tick()}catch(e){if(e.cause?.code==='ECONNREFUSED')break;console.error(e.message)}
- if(process.argv.includes('--once'))break
- await new Promise(r=>setTimeout(r,1800))}while(true)
- await logs.terminate()
+const root=fileURLToPath(new URL('.',import.meta.url))
+const args=process.argv.slice(2)
+const pointer=path.join(root,'work','active.json')
+function resolveStage(stage){
+ if(!stage)return root
+ const tag=stage.slice(0,-37)
+ if(!validTag(tag)||!/^-[0-9a-f-]{36}$/.test(stage.slice(-37))||compareVersions(tag,current)<=0)throw Error('无效更新目录')
+ const dir=path.join(root,'work','releases',stage)
+ if('v'+JSON.parse(fs.readFileSync(path.join(dir,'package.json'),'utf8')).version!==tag)throw Error('更新版本不符')
+ return dir
 }
-
-
-
-
+let active=null,previous=null
+try{
+ const saved=JSON.parse(fs.readFileSync(pointer,'utf8'))
+ active=saved.active;previous=saved.previous
+ resolveStage(active)
+}catch{active=null}
+function commit(next,old){
+ fs.mkdirSync(path.dirname(pointer),{recursive:true})
+ const tmp=pointer+'.'+process.pid+'.tmp'
+ fs.writeFileSync(tmp,JSON.stringify({active:next,previous:old}))
+ fs.renameSync(tmp,pointer)
+ active=next;previous=old
+}
+function launch(stage,notice,testing=false){
+ const worker=new Worker(path.join(resolveStage(stage),'lib/runtime.mjs'),{workerData:{args,root,notice}})
+ let ended=false,ready=false
+ const timer=testing?setTimeout(()=>fallback('等待界面就绪超时'),90000):null
+ async function fallback(reason){
+ if(ended)return
+ ended=true;clearTimeout(timer)
+ await worker.terminate()
+ console.error(reason)
+ if(testing||stage){
+ if(!testing){try{resolveStage(previous)}catch{previous=null};commit(previous,null)}
+ launch(active,{status:'rolled-back',message:'新版启动失败，已回退',blocked:stage.slice(0,-37)})
+ }else process.exitCode=1
+ }
+ worker.on('error',e=>fallback(e.message))
+ worker.on('exit',code=>{
+ if(ended)return
+ if(code||testing&&!ready)fallback('更新进程异常退出')
+ })
+ worker.on('message',async msg=>{
+ if(ended)return
+ if(msg.ready&&!ready){
+ try{if(testing)commit(stage,active)}catch(e){return fallback(e.message)}
+ ready=true;testing=false;clearTimeout(timer)
+ }
+ if(msg.stage&&ready){
+ try{resolveStage(msg.stage)}catch(e){console.error(e.message);return}
+ ended=true
+ await worker.terminate()
+ launch(msg.stage,{status:'completed',message:'已完成热更新'},true)
+ }
+ })
+}
+launch(active,null)
