@@ -30,7 +30,7 @@ if(Test-Path -LiteralPath $ptRoot){
   }
 }
 $files='main.mjs','renderer.js','fonts.json','native-common.ps1','start.ps1','tray.cs','uninstall.ps1','uninstall.cmd','package.json','README.md','LICENSE','backend\main.mjs','backend\context.mjs','backend\session-lines.mjs','backend\classify.mjs','backend\tokenizer.mjs'
-$files+=@('tray-inter.ttf','tray-build.ps1')
+$files+=@('tray-inter.ttf','tray-build.ps1','backend\targets.mjs')
 foreach($file in $files){
   if(!(Test-Path -LiteralPath "$PSScriptRoot\$file" -PathType Leaf)){throw "Missing $file"}
   if($file -match '\.m?js$'){
@@ -74,12 +74,15 @@ if($EnableTray){
     if($oldLink.Description -eq $ptDescription -and $oldLink.TargetPath -eq (Get-PTPowerShell) -and
       $oldLink.Arguments.EndsWith(('"' + (Join-Path $ptRoot 'start.ps1') + '"'))){Remove-Item -LiteralPath $ptLink}
   }
-  $plain=@(Get-PTInstances $app)
-  $waitFor=0
-  if($ReopenAfterExit -and $plain.Count -eq 1 -and $plain[0].Kind -eq 'plain'){$waitFor=$plain[0].Owner}
-  $proc=Start-Process -FilePath $tray -ArgumentList "$waitFor" -WindowStyle Hidden -PassThru
+  $clients=@(Get-PTInstances $app)
+  $trayArgs='0'
+  if($clients.Count -eq 1){
+    if($clients[0].Kind -eq 'enhanced'){$trayArgs="--resume $($clients[0].Owner)"}
+    elseif($ReopenAfterExit -and $clients[0].Kind -eq 'plain'){$trayArgs="$($clients[0].Owner)"}
+  }
+  $proc=Start-Process -FilePath $tray -ArgumentList $trayArgs -WindowStyle Hidden -PassThru
   if($proc.WaitForExit(2000)){throw 'Tray helper did not stay running'}
-  Write-Output "Windows tray enabled. Waiting for user exit of: $waitFor"
+  Write-Output "Windows tray enabled. Launch mode: $trayArgs"
 }else{
   $shortcut.IconLocation="$($app.Exe),0"
   $shortcut.Save()

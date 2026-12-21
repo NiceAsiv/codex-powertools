@@ -3,6 +3,11 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {desktopPages} from './dist/backend/targets.mjs'
+const main={type:'page',id:'AA',url:'app://-/index.html'}
+const candidates=['/avatar-overlay','/chatgpt/quick-chat-prewarm','/chatgpt/quick-chat','/thread/example']
+  .map(route=>({...main,url:main.url+'?initialRoute='+encodeURIComponent(route)}))
+assert.deepEqual(desktopPages([...candidates,{...main,type:'worker'},{...main,url:'https://example.org/index.html'},main]),[main,candidates[3]])
 const live=process.argv[2]
 const home=live?null:fs.mkdtempSync(path.join(os.tmpdir(),'powertools-test-'))
 try{

@@ -1,4 +1,4 @@
-function mount({container}){
+function mount({container,model}){
     const host=document.createElement('span')
     host.dataset.powertoolsInline='2'
     host.hidden=true
@@ -41,23 +41,58 @@ function mount({container}){
       if(moveFrame||active<0)return
       moveFrame=requestAnimationFrame(()=>{moveFrame=0;place()})
     }
+    let separate,latestWidth=-1,measured=''
+    function moveInto(target){
+      if(host.parentElement===target)return
+      if(typeof target.moveBefore==='function' && target.isConnected&&host.isConnected)target.moveBefore(host,null)
+      else target.append(host)
+      if(active>=0&&!panel.matches(':popover-open'))panel.showPopover()
+    }
+    function mode(value){
+      host.toggleAttribute('compact',value==='compact')
+      host.toggleAttribute('short',value==='short')
+      host.toggleAttribute('separate',value==='separate')
+    }
+    function fits(){
+      const edge=footer.getBoundingClientRect(),b=host.getBoundingClientRect(),m=model?.getBoundingClientRect()
+      if(!m?.width||!b.width||b.left<m.right-1||b.right>edge.right+1||b.top>m.bottom||b.bottom<m.top)return false
+      // Test the measured native controls. A display:contents wrapper has an empty box.
+      for(const ctl of footer.querySelectorAll('button,[data-composer-navigation-target],.send')){
+        if(ctl===model||ctl.contains(host)||ctl.contains(model)||model.contains(ctl))continue
+        const r=ctl.getBoundingClientRect()
+        if(!r.width||r.bottom<=m.top||r.top>=m.bottom)continue
+        if(r.right>edge.right+1||r.left<edge.left-1)return false
+        if(r.left<b.right-1&&r.right>b.left+1)return false
+      }
+      return true
+    }
     function size(){
-      if(!footer)return
+      if(!footer||!host.isConnected)return
       const width=footer.getBoundingClientRect().width
       const rgb=getComputedStyle(footer).color.match(/[\d.]+/g)?.slice(0,3).map(Number)
       host.toggleAttribute('dark',!!rgb&&rgb[0]+rgb[1]+rgb[2]>495)
-      host.toggleAttribute('compact',width<730)
-      host.toggleAttribute('narrow',width<565)
-      host.toggleAttribute('tiny',width<420)
-      // Preserve room for the right-hand action group in custom densities and zoom levels.
-      const right=footer.querySelector('[class*="col-start-3"], [data-composer-navigation-target="send"]')
-      if(!host.hidden&&right&&!right.contains(host)){
-        const limit=right.getBoundingClientRect().left-5
-        for(const mode of ['compact','narrow','tiny']){
-          if(host.getBoundingClientRect().right<=limit)break
-          host.toggleAttribute(mode,true)
-        }
+      const signature=[width,model?.offsetWidth,context.hidden,speed.hidden,host.hidden,
+        context.textContent.length,speed.textContent.length,devicePixelRatio].join(':')
+      if(signature===measured&&(!separate||separate.isConnected)){later();return}
+      measured=signature;latestWidth=width
+      container.style.display='inline-flex'
+      moveInto(container)
+      separate?.remove();separate=null
+      mode('full')
+      if(host.hidden||width<=0)return
+      for(const candidate of ['full','compact','short']){
+        mode(candidate)
+        if(fits()){later();return}
       }
+      // Preserve both values on very small panes. Never shrink the native send button.
+      separate=document.createElement('span')
+      separate.dataset.powertoolsLine='true'
+      separate.style.cssText='display:flex;grid-column:1/-1;align-items:center;justify-content:center;flex:none;min-width:0;padding:2px 0;pointer-events:auto'
+      if(getComputedStyle(footer).display.includes('grid'))footer.append(separate)
+      else footer.after(separate)
+      container.style.display='none'
+      mode('separate')
+      moveInto(separate)
       later()
     }
     function chips(){
@@ -132,8 +167,13 @@ function mount({container}){
     root.addEventListener('focusout',()=>queueMicrotask(()=>{if(!root.activeElement&&!host.matches(':hover')&&!pinned)leave()}))
     window.addEventListener('resize',size,{signal})
     window.addEventListener('scroll',later,{capture:true,passive:true,signal})
-    const resizer=new ResizeObserver(size)
+    const resizer=new ResizeObserver(changes=>{
+      if(!footer||(!changes.some(x=>x.target===model)&&Math.abs(footer.getBoundingClientRect().width-latestWidth)<.5))return
+      size()
+    })
     if(footer)resizer.observe(footer)
+    if(model)resizer.observe(model)
+    document.fonts.ready.then(()=>{if(!signal.aborted){measured='';size()}})
     const panelObserver=new ResizeObserver(later)
     panelObserver.observe(body)
     const theme=new MutationObserver(size)
@@ -153,6 +193,6 @@ function mount({container}){
       views.delete(view)
       controller.abort()
       resizer.disconnect();panelObserver.disconnect();theme.disconnect()
-      cancelAnimationFrame(moveFrame);close();host.remove()
+      cancelAnimationFrame(moveFrame);close();host.remove();separate?.remove()
     }
   }

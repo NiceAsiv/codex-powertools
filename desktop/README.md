@@ -1,8 +1,8 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.8.2 · MIT
+Windows 商店版 Codex · v0.8.3 · MIT
 
-输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。
+输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。窄窗口里会先省略速度单位，再把两组数字放到单独一行。
 
 从左侧 **PowerTools** 打开用量概览。在 **显示设置** 里可以分别关掉上下文或速度。没加载本地会话时，侧栏仍然可用。
 
@@ -24,6 +24,8 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray -ReopenAfterExit
 
 ## 自动加载状态
 
+启动器会核对 Windows 用户目录和商店版缓存中的 `Codex\web\Codex\DevToolsActivePort`，同时兼容旧版 `Codex\DevToolsActivePort`。只有本机监听进程和浏览器标识都符合当前客户端才会连接。重启助手可以接回已经带参数的 Codex，无需重开对话。
+
 托盘提示 **等待 Codex 退出** 时可以继续工作。退出后等它自动重开，不用再点任务栏。显示 **已连接 Codex** 后，在左侧插件附近就能看到入口。若重开后没有出现，运行下面的命令检查安装版本、窗口和托盘状态。`LastLaunch` 会保留最近一次切换的时间和结果。
 
 ```powershell
@@ -43,6 +45,8 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 运行 `%LOCALAPPDATA%\CodexPowerTools\uninstall.cmd` 移除本工具的登录项和专用快捷方式。完全退出 Codex 后可删除该目录。下次从原图标启动即可恢复普通模式。
 
 ## 开发
+
+构建后用 `desktop/test-port.ps1` 检查新旧目录及过期记录。需要在本机验证时，在已启用两项读数、有用量记录的对话中运行 `desktop/test-live.ps1`。加 `-Panel` 会短暂打开 PowerTools、进入显示设置再返回，不更改开关。`npm run test:desktop` 包含 100%、150%、200% 缩放下的布局测试。
 
 仓库根目录依次执行 `npm ci`、`npm run build` 和 `npm run build:desktop`。Windows 安装包位于 `desktop/dist`。安装优先使用 Codex 自带的 Node.js，备用版本要求 22.14 或以上。可选托盘使用系统 .NET Framework 编译。
 

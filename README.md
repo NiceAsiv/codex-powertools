@@ -1,13 +1,19 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>在模型名旁边看上下文和生成速度，点左侧 PowerTools 看整段对话的用量。</p>
-  <p>v0.8.2 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.8.3 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
 ![PowerTools 用量概览，示例会话](desktop/overview.png)
 
 ## 对话里
+
+![输入框示例，模型、上下文、速度和发送按钮](desktop/composer-736.png)
+
+输入框变窄时，先收起速度单位。放不下两组数字时，读数会移到输入框内的下一行。
+
+<img src="desktop/composer-420.png" alt="窄窗口里的两行布局" width="420">
 
 **上下文**　把鼠标移到百分比上，看消息、系统提示、工具分别占了多少，还有多少空间可用。
 

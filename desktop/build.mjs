@@ -36,5 +36,5 @@ const glyphs=Object.entries(JSON.parse(read('assets/tray-icons.json'))).map(([na
 fs.writeFileSync('dist/tray.cs','\ufeff'+read('tray.cs')+'\n'+read('tray-menu.cs')+
   '\nstatic class TrayGlyphs { public static readonly System.Collections.Generic.Dictionary<string,string> Map = new System.Collections.Generic.Dictionary<string,string> {'+glyphs.join(',\n')+'}; }\n')
 copy('README.md','README.md')
-fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.8.2',variant:'desktop',license:'MIT',type:'module'},null,2))
-console.log('Built codex-powertools desktop 0.8.2 in desktop/dist')
+fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.8.3',variant:'desktop',license:'MIT',type:'module'},null,2))
+console.log('Built codex-powertools desktop 0.8.3 in desktop/dist')

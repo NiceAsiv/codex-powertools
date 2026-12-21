@@ -1,4 +1,4 @@
-let data=null,detail={},anchor,unmount,selected='',want=false
+let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   const visible=el=>el?.isConnected&&el.getClientRects().length>0
   const first=selector=>[...document.querySelectorAll(selector)].find(visible)
   function readPage(){
@@ -27,17 +27,31 @@ let data=null,detail={},anchor,unmount,selected='',want=false
     }
     const button=first('[data-composer-navigation-target="reasoning"]') ||
       [...document.querySelectorAll('[data-composer-footer-responsive] button')].find(b=>visible(b) && /GPT|模型|model|Astra/i.test(b.innerText+' '+b.ariaLabel))
-    const row=button?.parentElement?.closest('div.flex,[role="toolbar"]') || button?.parentElement
-    const item=row&&[...row.children].find(c=>c.contains(button))
-    if(!visible(anchor) && anchor?.isConnected && anchor.parentElement===row && !data)return
-    if(anchor?.isConnected && anchor.parentElement===row && item?.nextElementSibling===anchor)return
+    const footer=button?.closest('[data-composer-footer-responsive]')
+    let row=button?.parentElement?.closest('div.flex,[role="toolbar"]') || button?.parentElement
+    let item=row&&[...row.children].find(c=>c.contains(button))
+    // Codex wraps both the model and the microphone/send group in display:contents.
+    // Stop at the model branch instead of going past the whole right-hand group.
+    if(footer)for(let part=button;part&&part!==footer;part=part.parentElement){
+      const parent=part.parentElement
+      if(parent===footer)break
+      const next=part.nextElementSibling===anchor?anchor?.nextElementSibling:part.nextElementSibling
+      if(!next||!['contents','flex','inline-flex'].includes(getComputedStyle(parent).display))continue
+      if(next.matches('button,[data-composer-navigation-target="send"]')||
+        next.querySelector('button,[data-composer-navigation-target="send"]')){
+        row=parent;item=part;break
+      }
+    }
+    if(button===modelElement&&anchor?.isConnected && anchor.parentElement===row && item?.nextElementSibling===anchor&&
+      (anchor.querySelector('[data-powertools-inline]')||document.querySelector('[data-powertools-line] [data-powertools-inline]')))return
+    modelElement=button
     unmount?.();anchor?.remove();unmount=null;anchor=null
     if(row&&item){
       anchor=document.createElement('span')
       anchor.dataset.powertoolsSlot='model'
       anchor.style.cssText='display:inline-flex;align-items:center;flex:none;pointer-events:auto'
       item.after(anchor)
-      unmount=mount({container:anchor})
+      unmount=mount({container:anchor,model:button})
     }
   }
   function receive(id,revision,stats,groups){
@@ -62,8 +76,8 @@ let data=null,detail={},anchor,unmount,selected='',want=false
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
   return {
-    version:'0.8.2',uiRevision:2,receive,
-    probe(){sync();return {id:selected,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!visible(entry),composer:!!visible(anchor)}},
+    version:'0.8.3',uiRevision:3,receive,
+    probe(){sync();return {id:selected,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}},
     dispose(){
       clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove()
       for(const f of faces)document.fonts.delete(f)

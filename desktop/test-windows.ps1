@@ -5,7 +5,8 @@ $ErrorActionPreference='Stop'
 $app=Get-PTApp
 $runtime=Get-PTRuntime $app
 $case=Join-Path $env:TEMP ('codex-powertools-test-'+[guid]::NewGuid().ToString('N'))
-$profilePath=Join-Path $case 'profile'
+$profileRoot=Join-Path $case 'profile'
+$profilePath=Join-Path $profileRoot 'web\Codex'
 $testHome=Join-Path $case 'codex-home'
 New-Item -ItemType Directory -Path $profilePath,$testHome | Out-Null
 $originalHome=$env:CODEX_HOME
@@ -13,7 +14,9 @@ $originalData=$env:CODEX_ELECTRON_USER_DATA_PATH
 try {
   $env:CODEX_HOME=$testHome
   $env:CODEX_ELECTRON_USER_DATA_PATH=$profilePath
-  $app.Profiles=@($profilePath)
+  # Only provide the parent, exactly as Get-PTApp does on the Store build.
+  # Passing the final user-data-dir here masked a missing web\Codex lookup.
+  $app.Profiles=@($profileRoot)
   & "$PSScriptRoot\dist\tray-build.ps1" -OutputFile "$case\test.dll" -Library
   [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$case\test.dll"))
   $launch=[LaunchGuard]::DesktopStart($app.Exe)
@@ -28,6 +31,8 @@ try {
     $port=Get-PTPort $app $child.Id
   } until ($port -or [DateTime]::UtcNow -gt $deadline)
   if(!$port){throw 'Isolated client has no verified port'}
+  if(!(Test-Path -LiteralPath "$profilePath\DevToolsActivePort")){throw 'Test profile layout changed'}
+  Write-Output 'PASS: discovered the nested web\Codex directory from its parent.'
   Start-Sleep -Seconds 3
   do {
     Start-Sleep -Milliseconds 1700

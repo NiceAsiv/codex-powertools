@@ -140,6 +140,15 @@ sealed class PowerTools : ApplicationContext {
               catch (InvalidOperationException) { }
               catch (System.ComponentModel.Win32Exception) { }
         }
+        if (args.Length==2 && args[0]=="--resume" && int.TryParse(args[1],out id) && id>0 && !paused) {
+            try {
+                var p=Process.GetProcessById(id);
+                if(IsCodex(p) && p.StartTime.ToUniversalTime()<=started)ResumeExisting(p);
+                else p.Dispose();
+            } catch(ArgumentException) { }
+              catch(InvalidOperationException) { }
+              catch(System.ComponentModel.Win32Exception) { Status("无法确认原窗口"); }
+        }
         if (args.Length == 1 && args[0]=="--open")openRequest.Set();
         if (args.Length == 1 && args[0]!="--open")File.WriteAllText(FileIn("launcher.status"),reopen ? "waiting-for-user-exit" : "idle");
         timer.Interval = reopen ? 120 : 850;
@@ -148,6 +157,10 @@ sealed class PowerTools : ApplicationContext {
             catch (Exception) { Status("已跳过无法确认的窗口"); }
         };
         timer.Start();
+    }
+    void ResumeExisting(Process p) {
+        observed=p;
+        Launch("-ResumeOwner "+p.Id+" -Born "+p.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
     }
     void ArmReopen(Process p,bool skipped=false) {
         reopenPath = p.MainModule.FileName;
@@ -233,6 +246,7 @@ sealed class PowerTools : ApplicationContext {
                 ArmReopen(observed,true);
                 return;
             }
+            else if (result == "not-enhanced") Status("已保留原版窗口");
             else if (result == "extra-window") Status("检测到多个窗口");
             else if (result == "client-changed") Status("启动期间窗口已更换");
             else if (result == "window-unavailable") Status("窗口尚未就绪");
@@ -259,8 +273,7 @@ sealed class PowerTools : ApplicationContext {
                 var born = p.StartTime.ToUniversalTime();
                 var age = DateTime.UtcNow - born;
                 if (born <= started || born <= nextScan || age.TotalSeconds > 14) {
-                    observed = p;
-                    Status("已跳过正在使用的窗口");
+                    ResumeExisting(p);
                 } else if (age.TotalSeconds >= 1) {
                     observed = p; // one request at most for this process
                     Launch("-OnLaunch " + p.Id + " -Born " + born.Ticks.ToString(CultureInfo.InvariantCulture)

@@ -1,5 +1,5 @@
 param([switch]$Check, [int]$OnLaunch=0, [long]$Born=0, [switch]$AutoOpen,
-      [switch]$AttachOnly, [int]$TrayOwner=0, [uint32]$InputStamp=0)
+      [switch]$AttachOnly, [int]$TrayOwner=0, [uint32]$InputStamp=0, [int]$ResumeOwner=0)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 . "$PSScriptRoot\native-common.ps1"
@@ -8,7 +8,7 @@ $enabled=Join-Path $PSScriptRoot 'launcher.enabled'
 $forceEnabled=Join-Path $PSScriptRoot 'force-on-timeout.enabled'
 function Write-PTState($value){
   Set-Content -LiteralPath $state -Value $value -Encoding ASCII
-  if($value -notin 'connected','idle','starting'){
+  if($value -notin 'idle','starting'){
     Set-Content -LiteralPath "$PSScriptRoot\last-launch.status" -Value ("{0:O} {1}" -f [datetime]::Now,$value) -Encoding ASCII
   }
 }
@@ -91,6 +91,16 @@ function Start-PTDesktop {
   }
   if($instances.Count -gt 1){Write-PTState 'multiple-clients';return}
   $current=$instances|Select-Object -First 1
+  if($ResumeOwner){
+    # An existing process can only be attached. Never close or launch anything here.
+    if($current.Owner -ne $ResumeOwner -or $current.Kind -ne 'enhanced'){
+      Write-PTState 'not-enhanced';return
+    }
+    $existing=Get-Process -Id $ResumeOwner -ErrorAction SilentlyContinue
+    if(!$existing -or $existing.Path -ne $app.Exe -or $existing.StartTime.ToUniversalTime().Ticks -ne $Born){
+      Write-PTState 'client-changed';return
+    }
+  }
   if(($OnLaunch -and $current.Owner -ne $OnLaunch) -or (($AutoOpen -or $AttachOnly) -and $current.Kind -eq 'plain')){
     Write-PTState 'client-changed';return
   }
@@ -125,6 +135,9 @@ function Start-PTDesktop {
     Start-Sleep -Milliseconds 750
     if(!(Test-Path -LiteralPath $enabled)){Write-PTState 'cancelled';return}
     $clients=@(Get-PTInstances $app)
+    if($ResumeOwner -and ($existing.HasExited -or $clients.Count -ne 1 -or $clients[0].Owner -ne $ResumeOwner)){
+      Write-PTState 'client-changed';return
+    }
     if(!$clients.Count -and [datetime]::UtcNow -gt $noClientDeadline){Write-PTState 'early-exit';return}
     if($clients.Count -gt 1 -or $clients.Kind -contains 'plain'){Write-PTState 'client-changed';return}
     if($clients.Count -eq 1 -and $clients[0].Kind -eq 'enhanced'){$port=Get-PTPort $app $clients[0].Owner}

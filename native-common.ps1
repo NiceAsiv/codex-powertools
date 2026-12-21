@@ -33,16 +33,24 @@ function Get-PTLaunchKind($app,$line){
  if($tail -eq $ptFlags){return 'enhanced'}
  return 'ignore'
 }
+function Get-PTPortFiles($app){
+ # Current Windows builds keep the Electron profile in Codex\web\Codex.
+ # Explicit --user-data-dir (including isolated tests) still uses the root.
+ foreach($suffix in 'web\Codex\DevToolsActivePort','DevToolsActivePort'){
+  foreach($dir in $app.Profiles){Join-Path $dir $suffix}
+ }
+}
 function Get-PTPort($app,$owner){
- foreach($dir in $app.Profiles){
-  $path=Join-Path $dir 'DevToolsActivePort'
-  if(!(Test-Path -LiteralPath $path)){continue}
+ foreach($path in (Get-PTPortFiles $app)){
+  if(!(Test-Path -LiteralPath $path -PathType Leaf)){continue}
   try{
-   $lines=Get-Content -LiteralPath $path
+   $lines=@(Get-Content -LiteralPath $path -TotalCount 2 -ErrorAction Stop)
+   if($lines.Count -ne 2){continue}
    if($lines[0] -notmatch '^\d{1,5}$' -or $lines[1] -notmatch '^/devtools/browser/[\da-f-]+$'){continue}
    $port=[int]$lines[0]
+   if($port -lt 1 -or $port -gt 65535){continue}
    if(!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -State Listen -LocalPort $port -OwningProcess $owner -ErrorAction SilentlyContinue)){continue}
-   $info=Invoke-RestMethod "http://127.0.0.1:$port/json/version" -TimeoutSec 2
+   $info=Invoke-RestMethod "http://127.0.0.1:$port/json/version" -MaximumRedirection 0 -TimeoutSec 2 -ErrorAction Stop
    if($info.webSocketDebuggerUrl -eq "ws://127.0.0.1:$port$($lines[1])"){return $port}
   }catch{}
  }

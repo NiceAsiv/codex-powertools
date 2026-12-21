@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import createBackend,{locate,stats} from './backend/main.mjs'
+import {desktopPages} from './backend/targets.mjs'
 const read=name=>fs.readFileSync(new URL(name,import.meta.url),'utf8')
 const source=read('./renderer.js'),fonts=read('./fonts.json')
 const port=Number(process.argv[2])
@@ -22,7 +23,7 @@ function reportMount(page){
   try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
 }
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.version==="0.8.2" && globalThis.__codexPowerTools.uiRevision===2 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.8.3" && globalThis.__codexPowerTools.uiRevision===3 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
@@ -46,7 +47,7 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.8.2' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.8.3' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
@@ -69,7 +70,7 @@ async function refresh(run){
 }
 async function tick(){
   const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(3000)})).json()
-  const tab=targets.find(t=>t.type==='page'&&/^app:\/\/-\/index\.html(?:[?#]|$)/.test(t.url))
+  const tab=desktopPages(targets)[0]
   if(!tab)return
   const ws=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+tab.id)
   const timer=setTimeout(()=>ws.close(),15000)

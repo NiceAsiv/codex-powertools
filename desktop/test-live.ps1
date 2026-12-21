@@ -1,0 +1,12 @@
+# Probe ONLY the installed PowerTools client. Does not start/close Codex or change preferences.
+param([switch]$Panel,[switch]$Probe)
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot\..\native-common.ps1"
+$app=Get-PTApp
+$active=@(Get-PTInstances $app)
+if($active.Count -ne 1 -or $active[0].Kind -ne 'enhanced'){throw 'One enhanced Codex process is required'}
+$port=Get-PTPort $app $active[0].Owner
+if(!$port){throw 'No verified loopback endpoint for this instance'}
+$mode=if($Probe){'probe'}elseif($Panel){'panel'}else{'check'}
+& (Get-PTRuntime $app) "$PSScriptRoot\test-live.mjs" $port $mode
+if($LASTEXITCODE){throw 'The live client has not passed all requested checks'}

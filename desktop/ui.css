@@ -11,21 +11,22 @@ button,select,input,textarea{ font:inherit; letter-spacing:inherit; color:inheri
 button,summary{ cursor:pointer; user-select:none; -webkit-app-region:no-drag }
 button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{ outline:2px solid var(--focus);outline-offset:2px }
 svg{ display:block; flex:none; height:17px; width:17px }
-.chip{ display:inline-flex; align-items:center; height:28px; gap:6px; border-radius:12px; padding:0 8px;
+.chip{ display:inline-flex; flex:none; align-items:center; height:30px; gap:6px; border-radius:12px; padding:0 8px;
   font-weight:500; white-space:nowrap; transition:background-color .12s; color:var(--sub) }
 .chip.speed{color:var(--health)}
 .chip:hover,.chip.on{background:var(--rail);color:var(--fg)}
 .chip.speed.on,.chip.speed:hover{color:var(--health); background:#eaf2ed}
 .chip.on svg{ color:var(--focus) }
-.chip.speed svg{width:18px;height:18px}
+.chip svg{width:18px!important;height:18px!important}
+.chip.speed svg{width:20px!important;height:20px!important}
 :host([dark]) .chip{color:#c1c4c8}
 :host([dark]) .chip.speed{color:#91cfa9}
 :host([dark]) .chip:hover,:host([dark]) .chip.on{background:#ffffff12;color:#f2f4f5}
 :host([dark]) .chip.on svg{color:#a2c3ff}
-:host([compact]) .chip{padding:0 5px;gap:4px;font-size:12px}
-:host([compact]) .unit,:host([narrow]) .speed span{display:none}
-:host([tiny]) .chip span{display:none}
-:host([tiny]) .chip{padding:0 3px}
+:host([compact]) .chip{padding:0 4px;gap:4px;font-size:14px}
+:host([short]) .chip{padding:0 3px;gap:4px;font-size:13px}
+:host([short]) .unit{display:none}
+:host([separate]) {flex-wrap:wrap;justify-content:center;max-width:100%}
 section[popover]{
   position:fixed;inset:auto;margin:0; color-scheme:light; background:white; color:var(--fg); text-align:left;
   border:1px solid #e2e5e8; border-radius:18px; box-shadow:0 4px 16px #1018280c,0 1px 3px #10182808;
