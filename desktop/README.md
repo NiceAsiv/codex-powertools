@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.10.5 · MIT
+Windows 商店版 Codex · v0.10.7 · MIT
 
 输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。窄窗口里会先省略速度单位，再把两组数字放到单独一行。
 
@@ -8,16 +8,17 @@ Windows 商店版 Codex · v0.10.5 · MIT
 
 ## 用量与额度
 
-概览默认显示本轮周限额内的用量。没有有效周额度时，改为本周一至今。可切换到今天、昨天、最近 24 小时、本月、最近 30 天、全部时间、当前会话或自定义日期。点「当前会话」按钮可展开上下文分类和最近的生成速度。
+概览汇总所选时间内本机全部会话，默认显示本轮周限额内的用量。没有有效周额度时，改为本周一至今。也可切换到今天、昨天、最近 24 小时、本月、最近 30 天、全部时间或自定义日期。点项目名或用量来源可查看对应请求。
 
-- **请求事件** 按模型、会话和结果筛选。时间使用本机时区。会话名由项目目录末级名称和短标识组成。缓存命中率按已知输入量加权，首字延迟仅在每轮第一条请求显示。
+- **请求事件** 按来源、模型、会话和结果筛选。在请求或错误事件页中选「当前会话」即可查看正在聊的对话。时间使用本机时区。会话名由项目目录末级名称和短标识组成。缓存命中率按已知输入量加权，首字延迟仅在每轮第一条请求显示。
 - **缓存异常** 只比较同一会话和模型在 3 分钟内的相邻样本。大幅缩短的输入、上下文压缩和缺少读数时跳过判断。提示可从概览或请求事件筛选，不计入错误。
 - **缓存约省** 按已定价请求的缓存读取量乘以普通输入与缓存读取单价的正差额。订阅账单不会因此发生变化。
 - **错误事件** 提供错误类型、时间和模型摘要。日志未必记录全部失败。健康时间线按有用量的请求占用量与错误事件合计的比例估算，重试另列。
 - **额度** 优先显示当前会话的快照，缺失时标明本机最近记录。只显示上报的窗口。过期后等待新记录。竖线标出按时间均匀消耗时的剩余比例。当前会话的有效快照消耗达到 1% 且数据完整时，按本机同期用量除以消耗比例估算满额。不同模型、其他设备或账号会影响估算。
 - **价格** 使用 [OpenAI 官方标准价](https://developers.openai.com/api/docs/pricing)，每百万 Token 以美元计。每 24 小时在后台检查，点「重新拉取价格」可随时更新。离线时沿用上次成功取得的单价，首次安装附带一份快照。只请求固定的[公开价格文档](https://developers.openai.com/api/docs/pricing.md)，不附加密钥、会话或本机模型列表。
 - 估算按模型名精确匹配。单次输入含缓存超过 272,000 Token 时，支持长上下文定价的模型对整次请求使用长价。缓存读写从普通输入扣除，写入按 30 分钟估算。未公布价格的请求不计入金额。估算不反映订阅账单、加速或折扣。
-- **自定义单价** 优先。填 0 表示免费，留空整行恢复官方价。修改单价会重新估算历史用量。刷新官方价格不会改写手填单价。
+- 默认优先使用**自定义单价**。填 0 表示免费，留空整行恢复官方价。修改单价会重新估算历史用量。刷新官方价格不会改写手填单价。
+- 打开「每轮底栏统计」后，已完成的回复下方会显示模型、请求次数、Token 和缓存命中率。每次请求先按输入长度定价，再按轮汇总。整轮单价齐全才显示金额。
 
 ## 设置
 
@@ -25,7 +26,7 @@ Windows 商店版 Codex · v0.10.5 · MIT
 | --- | --- |
 | 常规与外观 | 总开关、面板主题与字体、紧凑排版、用户气泡配色和混合强度 |
 | 动效与侧栏 | 标题栏入口、工作时流光、额度光环、侧栏创建日期、悬停明细 |
-| 统计与增强 | 圆环、速度、额度、提醒阈值、单位、默认时间范围、CLI 用量、每轮用时和底栏统计 |
+| 统计与增强 | CLI、子智能体与后台审核用量、默认时间范围、概览额度、隐藏项目名、单位、计价口径、币种与汇率、输入框指标与每轮统计 |
 | 对话工具 | 目录、平滑定位、会话 ID 和终端续聊命令 |
 | 系统与维护 | 面板自动刷新、复制配置和导入配置 |
 
@@ -35,7 +36,7 @@ Windows 商店版 Codex · v0.10.5 · MIT
 
 ## 安装
 
-解压后在安装目录打开 PowerShell。需要常驻托盘时运行以下命令。
+下载 [v0.10.7 的 Windows 安装包](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.7/Codex-PowerTools-v0.10.7-Windows.zip) 并完整解压。需要常驻托盘时，在解压目录打开 PowerShell，运行以下命令。
 
 ```powershell
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray
@@ -52,10 +53,11 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 在托盘开启「冷启动自动接管」，或安装时加 `-TakeOverNewWindows`。默认关闭。按 Ctrl+Q 后，助手会等你再点原来的白色图标。无需新建快捷方式，任务栏和开始菜单里的普通启动都适用。
 
-- 仅处理助手开始监测后新开的单个商店版窗口。首次发现可见窗口须在进程启动后 30 秒内。可识别商店更新后的 `--codex-update-attempt=<UUID>` 标记。自定义配置目录、未知参数和多个实例会跳过。已带 PowerTools 参数的窗口直接连接。
-- 参考 [Codex++ 的会话活动检查](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L623)，助手只看 `CODEX_HOME/sessions` 下 `.jsonl` 的修改时间，默认目录为 `%USERPROFILE%\.codex\sessions`。同一目录下的其他 Codex 会话和 CLI 也会计入。不采集全局键盘、鼠标或前台窗口信息。
-- 检测到最近 20 秒内有写入，托盘显示「等待 Codex 会话空闲」。每 2 秒复查一次，新写入会重新计时。空闲后复核同一个进程及其窗口，等待时间不计入首次启动时限。暂停、关闭接管、手动退出或进程更换会取消本次等待。无法核实会话目录时跳过接管。
-- 助手先请求正常关闭，再用同一商店应用标识重开一次。窗口可能短暂消失。7.5 秒后若进程仍在，助手会复核进程、启动时间、路径、用户会话和开关。如有新写入，继续等到空闲。仅在窗口已隐藏且会话空闲时，才可能强制结束该主进程一次。文件修改时间无法识别未发送的草稿或长期不写日志的任务，**未保存的内容可能丢失**。
+- 助手只接管监测开始后新开的单个普通商店版窗口。客户端更新后也会重新确认进程和启动参数。自定义配置目录、未知参数和多个实例会跳过。已带 PowerTools 参数的窗口直接连接。
+- 普通窗口可能一闪再重开。冷启动前 10 秒内，助手只订阅候选进程的窗口显示通知，收到后立即复查。没收到通知时仍会定时检查。平常点 × 后如果客户端还在后台，再点任务栏可以直接回到原窗口。
+- 助手根据本机会话文件的修改时间和事件类型判断忙闲，排除 CLI 和仅含初始化记录的会话。最近写入通常等待 15 秒，有明确结束事件时等待 5 秒。识别到未结束的任务或工具调用时，从最后写入起最多保护 15 分钟。不监听全局键盘、鼠标。
+- 助手先请求正常关闭。若窗口已隐藏约 1.8 秒但主进程仍在，助手会复核身份、开关、会话和窗口状态，符合条件时可能强制结束该进程。自动检测不能识别所有草稿和长期静默的任务，**未保存的内容可能丢失**。
+- 窗口在等待中重新显示时，助手会停止本次切换，等待空闲后再试。首次失败至少等 15 秒，同一进程最多尝试 3 次，每小时最多 6 次。选「本次不接管」可跳过当前进程。手动「立即接管当前窗口」会跳过忙闲判断，请先保存工作。
 
 ## 登录时启动
 
@@ -66,7 +68,7 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 **登录冲突时允许强退**　默认关闭。若 ChatGPT 独立自启动抢先打开了普通实例，默认保留现状。可在托盘开启此项，或安装时加 `-ResolveLoginConflict`。该选项参考 [Codex++ 的登录复用](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/commands.rs#L4823)和[限时退出处理](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L672)。
 
 - 仅检查在 Windows 桌面启动后 90 秒内、与登录助手几乎同时启动的一个普通主进程。采用与冷启动相同的会话空闲条件。已连接、多个实例、自定义参数和无法确认的进程一律跳过。
-- 等待 15 秒，后台自启没有主窗口时也会等待。到期仍未退出时，重新核对同一用户会话、进程、启动时间、路径和开关。会话写入期间继续等待，窗口可见时跳过强退。全部符合时最多结束一次该主进程，不结束进程树。**可能丢失尚未写入磁盘的内容**。
+- 登录冲突时，窗口仍可见会等待最多 15 秒，隐藏后等约 3 秒再复查。窗口重新出现或会话繁忙时停止切换。仅对通过检查的后台主进程执行兜底，**可能丢失尚未写入磁盘的内容**。
 - 打开前再次检查是否已有客户端。取消登录启动也会关闭冲突处理。助手不会更改 ChatGPT 的独立启动项或任务栏图标。
 
 ## 自动加载状态
@@ -89,9 +91,9 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 
 | 来源 | 重点字段 |
 | --- | --- |
-| `src=tray` | `event=launch` 中的进程编号、窗口发现耗时和开关。`candidate=False` 表示未请求冷启动接管。 |
-| `src=launcher` | `probe=existing` 表示助手启动前已有窗口。`modes=store-update` 表示识别到更新标记。`event=defer` 表示等待会话空闲，`event=resume` 表示准备复核。`phase=before-close` 和 `phase=timeout` 分别表示关窗前和超时后。 |
-| `src=launcher` | `blocked=` 显示停止原因。`sessions-unavailable` 为无法核实会话目录，`still-visible` 为超时后窗口仍可见。`activated=` 和 `attached=` 分别显示商店返回的进程和实际连接的进程。`event=port` 记录本机连接检查结果。 |
+| `src=tray` | `event=decision` 显示监测结果，`event=first-show` 记录首次显示通知到策略复查的时间，`event=dispatch` 记录执行的操作。 |
+| `src=supervisor` | `phase=before-close` 和 `phase=post-hide` 记录关窗前、隐藏后的会话检查。`blocked=window-reopened` 表示窗口重新显示。`activated=` 和 `attached=` 分别是商店启动及实际连接的进程。 |
+| `src=launcher` | 手动使用 PowerShell 启动时检查 `blocked=`、`activated=` 和 `attached=`。 |
 | `src=renderer` | `event=targets` 显示匹配的页面数。`event=mount` 分别记录侧栏、输入框、可见性和暂停状态。`event=retry` 显示失败阶段。 |
 
 ## 本地数据
@@ -100,6 +102,9 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 - 启动时后台预读 `CODEX_HOME/sessions` 下的用量。再次打开面板先显示上次统计，后台检查变化并补入新记录。无变化时沿用原来的表格和图表。点击右上角可手动刷新。
 - 安装版将压缩的本地索引放在 `%LOCALAPPDATA%\CodexPowerTools\cache`。包含项目简称、模型、时间、用量、额度快照、错误类别、散列标识及读取位置。没有聊天正文、完整路径、账号密钥或原始报错。索引工作线程闲置两分钟后退出。退出 PowerTools 后可删除该目录里的 `usage-v1-*.gz`，下次启动会重建。
 - 按请求标识去重，新版优先取逐条用量，旧版取累计量变化。面板最多显示最近 60,000 条事件，超出时提示。同名项目会合并，多账号用量可能混合。
+- 概览按时间汇总本机全部会话。「本轮周限额」使用所选来源最新的额度快照，切换对话不改变范围。想只查当前会话，去「请求事件」或「错误事件」筛选。
+- 在「设置 → 统计与增强」中可以分别计入 CLI、子智能体和后台审核。默认三项全开。子智能体与后台审核不增加主会话数。日志未标明来源时归入主会话。项目名打码只影响面板和复制的错误摘要。
+- 在同一页可以启用概览额度、独立选择底栏配色和仅图标模式。费用默认优先用自定义单价，可切换为仅用官方价。选择人民币后填写本机参考汇率才换算，未填写时显示美元。保存单价一律用美元。
 - 界面偏好和单价分别存放在本机的 `codex-powertools.display.v1` 和 `codex-powertools.prices.v1`。工具不修改 Codex 安装包、账号、聊天记录或 `config.toml`。
 - 增强模式在 Codex 运行期间开放随机的 `127.0.0.1` 调试端口。启动器核对端口、进程和客户端目录。其他本机进程仍可能通过该端口访问客户端，请只在可信设备上启用。退出助手不会关闭已打开的调试端口，请完整退出 Codex。
 
@@ -111,8 +116,8 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 
 构建后用 `desktop/test-port.ps1` 检查新旧目录及过期记录。在已启用两项读数、有用量记录的对话中运行 `desktop/test-live.ps1`。加 `-Panel` 短暂打开设置再返回，或加 `-History` 等待本机用量加载并核验页面。测试不改开关。`npm run test:desktop` 包含 100%、150%、200% 缩放下的布局测试。
 
-仓库根目录依次执行 `npm ci`、`npm run build` 和 `npm run build:desktop`。Windows 安装包位于 `desktop/dist`。安装优先使用 Codex 自带的 Node.js，备用版本要求 22.14 或以上。可选托盘使用系统 .NET Framework 编译。
+仓库根目录依次执行 `npm ci`、`npm run build` 和 `npm run build:desktop`。桌面版文件位于 `desktop/dist`。运行 `.\scripts\package.ps1` 会在根目录的 `dist` 下生成 Windows 安装包、SHA-256 校验文件和发布说明。安装优先使用 Codex 自带的 Node.js，备用版本要求 22.14 或以上。可选托盘使用系统 .NET Framework 编译。
 
-`npm run test:desktop` 使用本机 Chrome 和示例数据做离线测试。`desktop/test-launch.ps1` 测试启动保护逻辑。`desktop/test-windows.ps1` 用独立空白配置启动真实客户端，若需要登录则跳过登录后的交互测试。
+运行 `desktop/test-supervisor.ps1` 可以用临时窗口对比首次显示通知和定时检查，验证任务保护、窗口重现和重试。商店激活和侧栏连接使用模拟对象。`desktop/test-launch.ps1` 测试 PowerShell 启动器。`desktop/test-windows.ps1` 用独立空白配置启动真实客户端，若需要登录则跳过登录后的交互测试。
 
 基于 [citizenll/codex-powertools](https://github.com/citizenll/codex-powertools)，参考 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 的交互和 [Codex++](https://github.com/BigPizzaV3/CodexPlusPlus) 的启动判断。Phosphor、Inter 和 Noto Sans SC 的授权见 licenses。

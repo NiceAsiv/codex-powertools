@@ -26,7 +26,7 @@ if(Test-Path -LiteralPath $ptRoot){
     if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected install path'}
   }
 }
-$files='main.mjs','renderer.js','fonts.json','native-common.ps1','start.ps1','activation.cs','tray.cs','uninstall.ps1','uninstall.cmd','package.json','README.md','LICENSE','backend\main.mjs','backend\context.mjs','backend\session-lines.mjs','backend\classify.mjs','backend\tokenizer.mjs'
+$files='main.mjs','renderer.js','fonts.json','native-common.ps1','start.ps1','activation.cs','supervisor.cs','tray.cs','uninstall.ps1','uninstall.cmd','package.json','README.md','LICENSE','backend\main.mjs','backend\context.mjs','backend\session-lines.mjs','backend\classify.mjs','backend\tokenizer.mjs'
 $files+=@('tray-inter.ttf','tray-build.ps1','backend\targets.mjs','backend\analytics.mjs','backend\pricing.mjs')
 foreach($file in $files){
   if(!(Test-Path -LiteralPath "$PSScriptRoot\$file" -PathType Leaf)){throw "Missing $file"}

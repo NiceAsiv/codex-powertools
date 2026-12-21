@@ -251,7 +251,7 @@ try {
   $LoginOwner=0
   Write-Output 'OK: long session, activity during close, resume once, manual quit, pause, competing client, replacement, reopened window, login wait'
   Write-Output 'OK: taskbar detection, exit stays closed, stale PID, input, extra window, manual exit, normal and guarded fallback'
-  $source=(Get-Content -Raw "$here\dist\tray.cs")+(Get-Content -Raw "$here\dist\start.ps1")
+  $source=(Get-Content -Raw "$here\dist\tray.cs")+(Get-Content -Raw "$here\dist\start.ps1")+(Get-Content -Raw "$here\dist\supervisor.cs")
   if($source -match 'taskkill|Stop-Process|SetCurrentProcessExplicitAppUserModelID|Start-Process -FilePath \$app.Exe|Process.Start\(observed'){throw 'Unexpected client manipulation'}
   $checks=$source+(Get-Content -Raw "$here\dist\activation.cs")
   if($checks -match 'GetLastInputInfo|GetForegroundWindow|InputTick|desktop-busy|Get-PTInputSample'){throw 'Desktop input must not affect takeover'}

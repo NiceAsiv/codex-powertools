@@ -7,7 +7,15 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     const d=new Date(t)
     return localDay(d).slice(full?0:5).replaceAll('-','/')+' '+pad(d.getHours())+':'+pad(d.getMinutes())+(full?':'+pad(d.getSeconds()):'')
   }
-  const money=n=>!num(n)?'—':n>0&&n<.0001?'< $0.0001':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:n<1?4:2})
+  const displayCNY=()=>prefs.currency==='CNY'&&prefs.fx>0
+  const currencyCode=()=>displayCNY()?'CNY':'USD'
+  function money(n,unitPrice=false){
+    if(!num(n))return '—'
+    const yuan=displayCNY(),symbol=yuan?'¥':'$'
+    if(yuan)n*=prefs.fx
+    if(unitPrice)return symbol+Number(n.toPrecision(10))
+    return n>0&&n<.0001?'< '+symbol+'0.0001':symbol+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:n<1?4:2})
+  }
   const amount=n=>!num(n)?'—':prefs.unit==='exact'?exact(n):prefs.unit==='zh'?
     (n>=1e8?(n/1e8).toFixed(2)+' 亿':n>=1e4?(n/1e4).toFixed(2)+' 万':exact(n)):n>=1e9?(n/1e9).toFixed(2)+'B':tiny(n).replace('k','K')
   const value=(k,n)=>k==='cost'?money(n):k==='count'?exact(n):amount(n)
@@ -19,10 +27,24 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
   const ratio=(a,b)=>b>0&&num(a)?100*a/b:null
   const windowName=min=>min===10080?'周限额':min%60===0?min/60+' 小时限额':min+' 分钟限额'
   const usable=w=>!!w&&(!w.reset||w.reset>Date.now())
-  const weekly=()=>report?.quota?.windows.find(w=>w.min===10080&&w.reset&&usable(w)&&w.reset-604800000<=Date.now())
+  const enabledSource=k=>k==='desktop'||prefs[k]===true
+  const sourceOf=r=>r.model==='codex-auto-review'?'review':report.sessions[r.s].source||(report.sessions[r.s].cli?'cli':'desktop')
+  const included=r=>enabledSource(sourceOf(r))
+  // Keep the dashboard period independent of the open chat, including on a cached paint.
+  function latestQuota(){
+    if(!report?.quotas)return report?.quota
+    let latest
+    for(const [k,q] of Object.entries(report.quotas)){
+      if(enabledSource(k)&&(!latest||q.t>latest.t))latest=q
+    }
+    return latest
+  }
+  const weekly=()=>latestQuota()?.windows.find(w=>w.min===10080&&w.reset&&usable(w)&&w.reset-604800000<=Date.now())
+  const projectIds=new Map()
+  const projectLabel=s=>prefs.mask?'项目 '+projectIds.get(s.project):s.project
   const today=new Date()
   let tab='overview',group='general',range='week',from=localDay(new Date(+today-6*864e5)),until=localDay(today)
-  let reportId=0,report=null,failed=false,query='',model='',session='',result='',pageNo=0,heat='total',projectMetric='total',detailOpen=false
+  let reportId=0,report=null,failed=false,query='',model='',session='',sourceFilter='',result='',pageNo=0,heat='total',projectMetric='total'
   function bounds(){
     const end=Date.now(),d=new Date(end)
     const day=(delta=0)=>+new Date(d.getFullYear(),d.getMonth(),d.getDate()+delta)
@@ -44,19 +66,14 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
   function rangeBar(){
     const choices={...periods}
     if(!weekly())delete choices.cycle
-    if(!selected)delete choices.current
     if(!choices[range])range='week'
     const [a,b]=bounds()
     const dates=range==='custom'?`<input aria-label="起始日期" data-filter="from" type="date" value="${from}"><span>至</span><input aria-label="结束日期" data-filter="until" type="date" value="${until}">`:''
     const text=!(b>=a)?'请选择有效日期':stamp(a)+' – '+(range==='yesterday'||range==='custom'?stamp(b):'现在')
     return `<div class="actions period"><select aria-label="时间范围" data-filter="range">${choice(choices,range)}</select>${dates}<small>${text}${range==='cycle'?' · '+stamp(weekly().reset)+' 重置':''}</small></div>`
   }
-  function filterRows(){
-    const [a,b]=bounds()
-    return report.rows.filter(r=>{
-      const s=report.sessions[r.s]
-      return r.t>=a&&r.t<=b&&(prefs.cli||!s.cli)&&(range!=='current'||s.current)
-    })
+  function filterRows([a,b]=bounds()){
+    return report.rows.filter(r=>r.t>=a&&r.t<=b&&included(r))
   }
   function summarize(rows){
     let alerts=0,saved=0,count=0,error=0,retry=0,input=0,output=0,cached=0,known=0,priced=0,total=0,cost=0,elapsed=0,out=0,peak=null,ttft=0,first=0
@@ -126,38 +143,61 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
       offset+=len
       return svg
     }).join('')
-    return block(title,`<div class="distribution"><div class="donut"><svg viewBox="0 0 110 110">${arcs}</svg><b>${value(k,sum)}</b><small>${k==='cost'?'USD':metrics[k]}</small></div><div class="parts">${top.map((v,i)=>`<div><i style="background:${colors[i]}"></i><span title="${esc(v.name)}">${esc(v.name)}</span><b>${value(k,v[k])}</b><small>${pct(ratio(v[k],sum))}</small></div>`).join('')}</div></div>`)
+    return block(title,`<div class="distribution"><div class="donut"><svg viewBox="0 0 110 110">${arcs}</svg><b>${value(k,sum)}</b><small>${k==='cost'?currencyCode():metrics[k]}</small></div><div class="parts">${top.map((v,i)=>`<div><i style="background:${colors[i]}"></i><span title="${esc(v.name)}">${esc(v.name)}</span><b>${value(k,v[k])}</b><small>${pct(ratio(v[k],sum))}</small></div>`).join('')}</div></div>`)
+  }
+  function quotaSummary(){
+    if(!prefs.overviewQuota)return ''
+    const q=latestQuota(),windows=q?.windows.filter(usable)
+    if(!windows?.length)return '<small data-overview-quota>暂无有效额度快照，等待 Codex 上报。</small>'
+    return `<div class="sheet quota-summary" data-overview-quota><div><b>剩余额度</b><small>本机最近上报 · ${stamp(q.t)}</small></div>${windows.map(w=>
+      `<div><div class="line"><span>${windowName(w.min)}</span><b>${pct(100-w.used)}</b></div><div class="bar"><i style="width:${100-w.used}%"></i></div><small>${w.reset?stamp(w.reset)+' 重置':'未上报重置时间'}</small></div>`).join('')}</div>`
+  }
+  function sourceSummary(sources){
+    if(sources.length<2&&sources[0]?.name==='desktop')return ''
+    return line('用量来源','<small>点击来源查看请求事件</small>')+table(['来源','请求次数','Token','缓存命中','估算费用'],
+      sources.map(v=>`<tr><td><button class="text-btn" data-source="${v.name}">${sourceNames[v.name]} ${ico('arrow-right')}</button></td><td>${exact(v.count)}</td><td>${amount(v.total)}</td><td>${pct(v.hit)}</td><td>${money(v.cost)}</td></tr>`).join(''),'sources')
   }
   function overview(){
-    const bar=rangeBar()
-    const rows=filterRows(),s=summarize(rows),span=bounds()
-    const shortcut=selected?`<button class="pill" data-detail aria-expanded="${detailOpen}">${ico('pulse')}当前会话${ico('caret-down')}</button>`:''
-    const head=`<div class="line filters">${bar}${shortcut}</div>${detailOpen?'<div data-current></div>':''}`
+    const bar=rangeBar(),span=bounds(),rows=filterRows(span)
+    const models=grouped(rows,r=>r.model),projects=grouped(rows,r=>projectLabel(report.sessions[r.s]))
+    const sources=grouped(rows,sourceOf),primary=new Set()
+    for(const r of rows)if(['desktop','cli'].includes(sourceOf(r)))primary.add(r.s)
+    const scope=enabledCount()===extraSources.length?'全部会话':'已选来源'
+    const head=`<div class="line filters">${bar}<small data-scope title="按所选时间合计本机用量。主会话数不含子智能体和后台审核。">${scope} · ${primary.size} 个主会话 · ${projects.length} 个项目</small></div>`+quotaSummary()
     if(!rows.length)return head+empty('这个时间段没有用量','试试切换到「最近 30 天」或「全部时间」。')
-    const models=grouped(rows,r=>r.model),projects=grouped(rows,r=>report.sessions[r.s].project)
+    const s=summarize(rows)
     const health=block('模型健康时间线',`<div class="tracks">${models.map(v=>`<div class="track"><span title="${esc(v.name)}">${esc(v.name)}</span><div class="strip">${squares(bins(v.list,30,span),'ok',true)}</div><b>${pct(v.ok)}</b></div>`).join('')}</div>`,`<small>${pct(s.ok)} · 按已记录事件估算</small>`)
     const project=block('项目用量统计',`<div class="tracks">${projects.sort((a,b)=>b[projectMetric]-a[projectMetric]).map(v=>`<div class="project"><div class="line"><button class="text-btn" data-project="${esc(v.name)}">${ico('folder')}${esc(v.name)}</button><span>${value(projectMetric,v[projectMetric])}　<small>${pct(ratio(v[projectMetric],s[projectMetric]))}</small></span></div><div class="strip">${squares(bins(v.list,30,span),projectMetric)}</div></div>`).join('')}</div>`,segments(metrics,projectMetric,'project-metric'))
     const modelTable=table(['模型','请求次数','Token','缓存命中','估算费用','平均首字','均速','峰值'],models.map(v=>`<tr><td>${esc(v.name)}</td><td>${exact(v.count)}</td><td>${amount(v.total)}</td><td>${pct(v.hit)}</td><td>${money(v.cost)}</td><td>${ms(v.first)}</td><td>${dec(v.avg)}</td><td>${dec(v.peak)}</td></tr>`).join(''))
     return head+summaryCards(rows,s,span)+heatmap(rows,span)+health+`<div class="pair">${distribution(models,'total','Token 分布')}${distribution(models,'cost','费用分布')}</div>`+project+
-      line('模型数据','<small>速度单位为 tok/s</small>')+modelTable+
+      sourceSummary(sources)+line('模型数据','<small>速度单位为 tok/s</small>')+modelTable+
       '<small class="note">每条去重的用量记录计为一次请求。错误只统计本地日志明确记录的事件。金额按当前单价估算，未定价项不计入。项目按工作目录末级名称合并。</small>'
   }
 
-  const sessionLabel=s=>(s.current?'当前会话 · ':'')+s.project+' · '+s.label
+  const sessionLabel=s=>(s.current?'当前会话 · ':'')+projectLabel(s)+' · '+(prefs.mask?'会话 '+s.number:s.label)
   function eventsPage(){
     const filters=rangeBar()
     const drop=(name,label,items,v)=>`<select aria-label="${label}" data-filter="${name}"><option value="">${label}</option>${choice(items,v)}</select>`
-    const models=Object.fromEntries([...new Set(report.rows.map(r=>r.model))].sort().map(m=>[m,m]))
-    const sessions=Object.fromEntries(report.sessions.map(s=>[s.label,sessionLabel(s)]))
+    const available=report.rows.filter(included)
+    const models=Object.fromEntries([...new Set(available.map(r=>r.model))].sort().map(m=>[m,m]))
+    const sources=Object.fromEntries([...new Set(available.map(sourceOf))].map(k=>[k,sourceNames[k]]))
+    const ids=new Set(available.map(r=>r.s))
+    const sessions=selected?{current:'当前会话'}:{}
+    for(const i of ids){
+      const s=report.sessions[i]
+      if(!s.current)sessions[s.label]=sessionLabel(s)
+    }
+    if(!Object.hasOwn(sources,sourceFilter))sourceFilter=''
     if(!Object.hasOwn(models,model))model=''
     if(!Object.hasOwn(sessions,session))session=''
-    return filters+`<div class="actions filters">${searchField('搜索模型、项目或事件','events',query)}${drop('model','全部模型',models,model)}${drop('session','全部会话',sessions,session)}${tab==='events'?drop('result','全部结果',{usage:'用量记录',error:'错误',retry:'重试',cache:'缓存异常'},result):''}</div><div data-results>${eventRows()}</div>`
+    return filters+`<div class="actions filters">${searchField('搜索模型、项目或事件','events',query)}${drop('model','全部模型',models,model)}${drop('session','全部会话',sessions,session)}${drop('source','全部来源',sources,sourceFilter)}${tab==='events'?drop('result','全部结果',{usage:'用量记录',error:'错误',retry:'重试',cache:'缓存异常'},result):''}</div><div data-results>${eventRows()}</div>`
   }
   function eventRows(){
     const errors=tab==='errors',q=query.toLowerCase().trim()
     const rows=filterRows().filter(r=>{
       const s=report.sessions[r.s]
-      return (!errors||r.kind)&&(!model||r.model===model)&&(!session||s.label===session)&&(!result||(result==='cache'?!!r.alert:(r.kind||'usage')===result))
+      return (!errors||r.kind)&&(!model||r.model===model)&&(!session||(session==='current'?s.current:s.label===session))
+        &&(!sourceFilter||sourceOf(r)===sourceFilter)&&(!result||(result==='cache'?!!r.alert:(r.kind||'usage')===result))
         &&(!q||[r.model,sessionLabel(s),stamp(r.t,true),r.reason,r.alert].join(' ').toLowerCase().includes(q))
     })
     const n=rows.length,pages=Math.ceil(n/40)
@@ -183,7 +223,7 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
         const left=100-w.used,valid=usable(w)
         const start=w.reset-w.min*60000
         const canEstimate=valid&&start>0&&start<=q.t
-        const s=canEstimate?summarize(report.rows.filter(r=>r.t>=start&&r.t<=q.t&&(prefs.cli||!report.sessions[r.s].cli))):null
+        const s=canEstimate?summarize(filterRows([start,q.t])):null
         const pace=canEstimate?100*(w.reset-q.t)/(w.min*60000):null
         const complete=s?.count&&!report.unreadable&&(!report.omitted||report.rows.at(-1)?.t<start)
         const project=complete&&w.used>=1&&w.used<=100&&report.currentQuota
@@ -243,18 +283,13 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     }
     for(const row of payload.rows)row.cost=charge(row)
     if(payload.base)payload.rows=payload.rows.concat(report.rows.slice(-payload.keep))
+    projectIds.clear()
+    payload.sessions.forEach((s,i)=>{
+      s.number=i+1
+      if(!projectIds.has(s.project))projectIds.set(s.project,projectIds.size+1)
+    })
     report=payload
     repaintWhenIdle()
-  }
-  function renderCurrent(){
-    const target=modal?.querySelector('[data-current]')
-    if(!target)return
-    if(!data){target.innerHTML=empty('等待本地会话用量');return}
-    const keep=[...target.querySelectorAll('details[open]')].map(el=>el.dataset.group)
-    target.innerHTML=`<div class="pair">${block('上下文窗口',contextView(data,detail.context,detail.context===undefined))}${block('会话统计',speedView(data,detail.speed,false))}</div>`
-    bindPlot(target,detail.speed?.series||data.series)
-    for(const el of target.querySelectorAll('details'))el.open=keep.includes(el.dataset.group)
-    requestBreakdown()
   }
   function paint(reset=false){
     if(!modal?.open)return
@@ -281,11 +316,9 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     }
     target.innerHTML=`<div class="content">${html}</div>`
     enhanceMenus(target)
-    renderCurrent()
     if(find){
       const field=target.querySelector('[data-find]')
       field?.focus({preventScroll:true});field?.setSelectionRange(caret,caret)
     }
     target.scrollTop=scroll
   }
-  function refreshDashboard(){if(modal?.open&&tab==='overview'&&detailOpen)renderCurrent()}

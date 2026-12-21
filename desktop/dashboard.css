@@ -2,7 +2,7 @@
 :host([dark]){--blue:#4081ee;--green:#75b47b;--red:#f68279;--warn:#eebc62;--cell:#303137;--canvas:#1d1d1f}
 :host([system]){--font:system-ui,sans-serif}
 :host([symbols]) .chip span{display:none}
-:host([gray]) .chip{color:var(--sub)}
+:host([gray]) .chip,:host([gray]) .chip.speed,:host([gray]) .allowance svg+svg{color:var(--sub)}
 :host .chip.warn{color:var(--warn)}
 .chip.allowance{color:var(--focus);position:relative}
 .allowance svg{transform:rotate(-90deg)}
@@ -116,6 +116,15 @@
 .note{line-height:19px}
 .bar{height:7px;margin:16px 0 10px;overflow:hidden;background:var(--cell);border-radius:10px}
 .bar i{display:block;border-radius:inherit;height:100%;background:var(--blue)}
+.quota-summary{display:flex;flex-wrap:wrap;align-items:center;gap:16px 32px;padding:18px 20px}
+.quota-summary>div{flex:1 1 172px;min-width:0}
+.quota-summary>div:first-child{flex:0 1 180px}
+.quota-summary small{display:block;margin-top:4px}
+.quota-summary .bar{height:5px;margin:8px 0 6px}
+.quota-summary .line{font-size:13px}
+.sources .text-btn{color:var(--fg)}
+.sources .text-btn svg{color:var(--sub)}
+[data-scope]{white-space:nowrap}
 .budget .bar{position:relative;overflow:visible}
 .budget .bar span{position:absolute;top:-3px;height:13px;width:2px;background:var(--text,currentColor);border-radius:2px;transform:translateX(-50%)}
 .budget .projection{margin-top:6px}
@@ -129,6 +138,12 @@
 .option{padding:15px 18px;min-height:66px}
 .option+.option,.import{border-top:1px solid var(--rule)}
 .option b{font-weight:500}
+.option.group-title{min-height:48px;background:var(--tint);padding-block:10px}
+.option.group-title b{font-weight:600}
+.option.group-title:first-child{border-radius:17px 17px 0 0}
+.option.group-title .tag{color:var(--sub);background:var(--rail);margin:0;padding:3px 10px}
+.option input[type=number]{width:110px;text-align:right;border:1px solid var(--rule);border-radius:10px;padding:7px 10px;background:var(--tint)}
+.option .actions small{margin:0}
 .option .actions{justify-content:flex-end}
 .option input[type=checkbox]{appearance:none;cursor:pointer;border-radius:16px;background:color-mix(in srgb,var(--fg) 20%,var(--canvas));width:42px;height:24px;padding:3px}
 .option input[type=checkbox]:checked{background:var(--blue)}
@@ -175,6 +190,10 @@
   .filters .find{max-width:none}
   .box .segments button{padding:4px 8px}
   .option{padding:14px}
+  [data-scope]{white-space:normal}
+  .quota-summary{padding:14px;gap:12px 20px}
+  .quota-summary>div:first-child{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;flex-basis:100%}
+  .quota-summary>div{flex-basis:145px}
 }
 @container pt (max-width:610px){
   .workspace header,.workspace .content{padding-inline:14px}

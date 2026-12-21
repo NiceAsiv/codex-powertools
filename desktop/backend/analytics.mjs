@@ -35,13 +35,37 @@ function checkCache(c,r){
   }
   c.prior.set(r.model,{t:r.t,input:r.input,cached:r.cached,hit,seen:r.cached>0||!!prev?.seen,alert:!!r.alert})
 }
+function sessionSource(meta){
+  const child=meta.source?.subagent
+  if(child?.other==='guardian')return 'review'
+  if(child)return 'agent'
+  return meta.originator==='codex_cli_rs'||meta.source==='cli'?'cli':'desktop'
+}
+// Upgrade the previous counters in place. Only the first complete header is
+// needed, never replay the conversation or move its incremental read cursor.
+function migrateSource(file,c){
+  const limit=Math.min(c.offset,131072)
+  if(limit){
+    const fd=fs.openSync(file,'r')
+    try{
+      const buffer=Buffer.alloc(limit),n=fs.readSync(fd,buffer,0,limit,0)
+      const end=buffer.subarray(0,n).indexOf(10)
+      if(end>0){
+        let x
+        try{x=JSON.parse(buffer.toString('utf8',0,end))}catch{}
+        if(x?.type==='session_meta'&&x.payload)return sessionSource(x.payload)
+      }
+    }finally{fs.closeSync(fd)}
+  }
+  return c.cli?'cli':'desktop'
+}
 function project(c,x){
   const t=Date.parse(x.timestamp),p=x.payload
   if(x.type==='compacted'||x.type==='event_msg'&&p?.type==='context_compacted'){c.prior.clear();return}
   if(!p||!Number.isFinite(t))return
   if(x.type==='session_meta'){
     if(typeof p.cwd==='string')c.project=shortName(p.cwd)
-    c.cli=p.originator==='codex_cli_rs'||p.source==='cli'
+    c.source=sessionSource(p)
     return
   }
   if(x.type==='turn_context'){
@@ -114,13 +138,18 @@ function* logs(dir,level=0){
 export function scan(dir,selected,cache=new Map()){
   const rows=[],sessions=[],seen=new Set(),keep=new Set()
   let unreadable=0,latest,current
+  const quotas={}
   if(fs.existsSync(dir))for(const {file,id} of logs(dir)){
     try{
       const st=fs.statSync(file)
       const key=hash(path.relative(dir,file))
       let c=cache.get(key)
       if(!c||c.birth!==st.birthtimeMs||c.ino!==st.ino||st.size<c.size||st.size===c.size&&st.mtimeMs!==c.mtime){
-        c={offset:0,birth:st.birthtimeMs,model:'未知模型',rows:[],prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
+        c={offset:0,birth:st.birthtimeMs,source:'desktop',model:'未知模型',rows:[],prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
+      }else if(!c.source){
+        c.source=migrateSource(file,c)
+        delete c.cli
+        cache.dirty=true
       }
       if(c.size!==st.size){
         cache.dirty=true
@@ -142,9 +171,10 @@ export function scan(dir,selected,cache=new Map()){
       c.mtime=st.mtimeMs;c.size=st.size;c.ino=st.ino
       cache.set(key,c);keep.add(key)
       if(c.quota?.t>(latest?.t||0))latest=c.quota
+      if(c.quota?.t>(quotas[c.source]?.t||0))quotas[c.source]=c.quota
       if(selected===id)current=c.quota
       if(!c.rows.length)continue
-      const s=sessions.push({label:hash(id).slice(0,7),project:c.project||'其他项目',current:selected===id,cli:!!c.cli})-1
+      const s=sessions.push({label:hash(id).slice(0,7),project:c.project||'其他项目',current:selected===id,source:c.source,cli:c.source==='cli'})-1
       for(const item of c.rows){
         // Deduplicate replicated records in branched threads by response identity.
         if(item.id&&!item.id.startsWith('legacy-')){
@@ -158,7 +188,7 @@ export function scan(dir,selected,cache=new Map()){
   for(const k of cache.keys())if(!keep.has(k)){cache.delete(k);cache.dirty=true}
   rows.sort((a,b)=>b.t-a.t)
   const limit=60000
-  return {rows:rows.slice(0,limit),sessions,quota:current||latest,currentQuota:!!current,
+  return {rows:rows.slice(0,limit),sessions,quotas,quota:current||latest,currentQuota:!!current,
     unreadable,omitted:Math.max(0,rows.length-limit),at:Date.now()}
 }
 

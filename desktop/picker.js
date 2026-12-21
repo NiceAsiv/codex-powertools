@@ -120,6 +120,9 @@
       const path=e.composedPath()
       if(!path.includes(list)&&!path.includes(trigger))closePicker()
     },{signal,capture:true})
-    modal.querySelector('article').addEventListener('scroll',()=>closePicker(),{signal,passive:true})
+    // A pending scroll event from bringing the trigger into view may arrive
+    // after the menu opens. Dismiss only if its anchor actually moved.
+    const article=modal.querySelector('article'),top=article.scrollTop
+    article.addEventListener('scroll',()=>{if(article.scrollTop!==top)closePicker()},{signal,passive:true})
     window.addEventListener('resize',position,{signal})
   }

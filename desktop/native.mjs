@@ -61,7 +61,7 @@ function reportMount(page){
 }
 async function refresh(run){
   phase='probe'
-  let page=await run('globalThis.__codexPowerTools?.version==="0.10.5" && globalThis.__codexPowerTools.uiRevision===6 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.10.7" && globalThis.__codexPowerTools.uiRevision===7 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     phase='mount'
     if(!failures)trace('event=install-ui')
@@ -87,7 +87,7 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.10.5' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.10.7' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
@@ -102,10 +102,11 @@ async function refresh(run){
     if(page.revision)await run(`globalThis.__codexPowerTools.receive(${JSON.stringify(id)},null,null)`)
     return
   }
-  const st=fs.statSync(file),revision=st.mtimeMs+':'+st.size
+  const footerLimit=Number.isSafeInteger(page.footerLimit)&&page.footerLimit>0?page.footerLimit:0
+  const st=fs.statSync(file),revision=st.mtimeMs+':'+st.size+':'+footerLimit
   if(page.revision===revision&&!page.need)return
   if(lastId!==id||lastRevision!==revision){
-    lastStats=stats(file);lastId=id;lastRevision=revision
+    lastStats=stats(file,footerLimit);lastId=id;lastRevision=revision
   }
   if(!lastStats)return
   const args=[id,revision,lastStats]

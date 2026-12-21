@@ -71,9 +71,14 @@ async function inspect(panel,layout,history,prices){
         for(let n=0;n<75&&dashboard()===page&&pt.probe().report;n++)await new Promise(ok=>setTimeout(ok,200))
         if(dashboard()!==page)return result
         result.history=page.querySelectorAll('.tiles .tile').length===3&&page.querySelectorAll('.heat i').length===336
+        result.globalScope=!!page.querySelector('[data-scope]')&&!page.querySelector('[data-detail],[data-filter=range] option[value=current]')
+        result.allSources=page.querySelector('[data-scope]')?.textContent.startsWith('全部会话')
+        result.breakdown=page.querySelectorAll('.sources [data-source]').length
         result.fits=page.querySelector('article').scrollWidth<=page.querySelector('article').clientWidth+2
         page.querySelector('[data-tab=events]')?.click()
         result.requests=!!page.querySelector('.events tbody td')
+        result.sourceFilter=!!page.querySelector('[data-picker=source]')
+        result.sessionFilter=!!page.querySelector('[data-filter=session] option[value=current]')
         const filter=page.querySelector('[data-filter=result]')
         result.cacheFilter=!!filter?.querySelector('option[value="cache"]')
         if(filter){
@@ -95,6 +100,10 @@ async function inspect(panel,layout,history,prices){
       }
       page?.querySelector('[data-tab="settings"]')?.click()
       result.settings=!!page?.querySelector('input[data-pref=enabled]')
+      if(history&&dashboard()===page){
+        page.querySelector('[data-group=stats]')?.click()
+        result.statsSettings=['review','agent','cli','mask','currency','basis','overviewQuota','iconsOnly'].every(k=>!!page.querySelector('[data-pref='+k+']'))
+      }
     }finally{if(opened&&dashboard()===opened)opened.querySelector('[data-close]')?.click();result.closed=!dashboard()}
   }
   return result
@@ -119,7 +128,7 @@ for(const tab of targets){
     if(report.entries===1&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
       report.speedVisible&&(report.beforeActions||report.separate)
       &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
-      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter)
+      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter&&report.globalScope&&report.sourceFilter&&report.sessionFilter&&report.statsSettings)
       &&(!process.argv.includes('--refresh-prices')||report.fetched&&report.hasPrices&&report.picker&&report.immediate)
       &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}

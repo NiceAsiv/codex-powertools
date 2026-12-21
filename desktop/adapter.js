@@ -15,7 +15,6 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   function requestBreakdown(){if(data&&detail.context===undefined)want=true}
   function update(){
     for(const v of views)v.display()
-    refreshDashboard()
   }
   function sync(){
     ensureEntry()
@@ -79,11 +78,12 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   sync()
   queueHistory()
   return {
-    version:'0.10.5',uiRevision:6,receive,history:receiveHistory,pricing:receivePricing,
+    version:'0.10.7',uiRevision:7,receive,history:receiveHistory,pricing:receivePricing,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
       return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want,
+        footerLimit:prefs.footer?official.limit:0,
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },
     dispose(){

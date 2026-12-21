@@ -66,11 +66,15 @@ function historySample(){
     const model=['gpt-5.4','gpt-5.4-mini','gpt-5.3-codex'][i%11<7?0:i%11<10?1:2]
     const t=now-(i%8*12+((i*17)%239)/32+Math.cos(i/19)*1.6+2)*hour
     const input=30000+(i*181)%80000,output=600+(i*173)%2600
-    rows.push({model,s:i%9<5?0:i%9<8?1:2,t,input,output,total:input+output,cached:Math.floor(input*.932),ms:output*9+i,ttft:1480+i})
+    const s=i%23===2?4:i%13===1?3:i%9<5?0:i%9<8?1:2
+    rows.push({model,s,t,input,output,total:input+output,cached:Math.floor(input*.932),ms:output*9+i,ttft:1480+i})
   }
   Object.assign(rows[0],{cached:0,alert:'缓存清空',previousHit:93.2})
   for(let i=1;i<=2;i++)rows.push({kind:i===1?'error':'retry',reason:i===1?'请求超时':'自动重试',s:0,t:now-10*i*hour,model:'gpt-5.4'})
-  return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,currentQuota:true,sessions:['Compass','Orbit','Atlas'].map((project,i)=>({project,label:'demo-0'+i,current:!i,cli:i===2}))}
+  const sessions=['Compass','Orbit','Atlas','Compass','Orbit'].map((project,i)=>({
+    project,label:'demo-0'+i,current:!i,source:['desktop','desktop','cli','agent','review'][i],cli:i===2
+  }))
+  return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,quotas:{desktop:snapshot},currentQuota:true,sessions}
 }
 const priceSample=${read('assets/openai-prices.json')}
 let holdDemo=false

@@ -1,19 +1,65 @@
+# The Windows release ships only the standalone desktop variant.
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
-$tag='v'+(Get-Content package.json -Raw|ConvertFrom-Json).version
-if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag) {throw 'Version mismatch'}
-$sections=(Get-Content CHANGELOG.md -Raw -Encoding UTF8) -split '(?m)^## '
-if ($sections[1].Trim().Split()[0] -cne $tag) {throw 'Missing changelog'}
-$stage="dist/stage-$([guid]::NewGuid())"
-New-Item -Type Directory "$stage/ui","$stage/licenses" -Force|Out-Null
-Copy-Item LICENSE,README.md,CHANGELOG.md,package.json,main.mjs,stats.mjs,widget.js,install.cmd,install.ps1,uninstall.cmd,uninstall.ps1,native-common.ps1,start-isolated.ps1,start.ps1,update.ps1 $stage
-Copy-Item lib $stage -Recurse
-Copy-Item ui/management.js,ui/panel.js,ui/LICENSE-* "$stage/ui"
-foreach($dep in 'react','react-dom','scheduler'){Copy-Item "node_modules/$dep/LICENSE" "$stage/licenses/$dep.txt"}
-$zip='dist/codex-powertools-windows.zip'
-Compress-Archive "$stage/*" $zip -Force
-(Get-FileHash $zip -Algorithm SHA256).Hash|Set-Content "$zip.sha256" -Encoding ascii
-$sections[1].Trim()|Set-Content dist/notes.md -Encoding utf8
-node --check "$stage/main.mjs"
-if($LASTEXITCODE){throw 'Syntax error'}
+$version=(Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+if($version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$'){throw 'Invalid release version'}
+$tag="v$version"
+if($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag){throw 'Version mismatch'}
+$sections=(Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding UTF8) -split '(?m)^## '
+$notes=$sections[1].Trim()
+if($notes.Split()[0] -cne $tag){throw 'Missing changelog'}
+
+node desktop/build.mjs
+if($LASTEXITCODE){throw 'Desktop build failed'}
+node desktop/test-log.mjs
+if($LASTEXITCODE){throw 'Desktop usage tests failed'}
+$source=(Resolve-Path -LiteralPath desktop/dist).Path
+$pkg=Get-Content -LiteralPath "$source/package.json" -Raw | ConvertFrom-Json
+if($pkg.variant -ne 'desktop' -or $pkg.version -cne $version){throw 'Unexpected desktop package'}
+
+# Never include local caches, test captures, previous archives or launch logs.
+$files=@(
+  'LICENSE','README.md','package.json','install.cmd','install.ps1','uninstall.cmd','uninstall.ps1',
+  'native-common.ps1','start.ps1','main.mjs','renderer.js','fonts.json',
+  'activation.cs','supervisor.cs','tray.cs','tray-build.ps1','tray-inter.ttf','tray.ico',
+  'backend/analytics.mjs','backend/classify.mjs','backend/context.mjs','backend/main.mjs',
+  'backend/pricing.mjs','backend/session-lines.mjs','backend/targets.mjs','backend/tokenizer.mjs',
+  'licenses/LICENSE-agy','licenses/LICENSE-codex-powertools','licenses/LICENSE-inter',
+  'licenses/LICENSE-noto','licenses/LICENSE-phosphor','licenses/LICENSE-tokenizer'
+)
+foreach($name in $files){
+  $path=Join-Path $source $name
+  $item=Get-Item -LiteralPath $path
+  if($item.PSIsContainer -or !$item.Length -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+    throw "Invalid package file: $name"
+  }
+  if($name -match '\.m?js$'){
+    node --check $path
+    if($LASTEXITCODE){throw "Invalid JavaScript: $name"}
+  }
+}
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$out=New-Item -ItemType Directory -Path dist -Force
+$filename="Codex-PowerTools-$tag-Windows.zip"
+$zip=Join-Path $out.FullName $filename
+$tmp=Join-Path $out.FullName ([guid]::NewGuid().ToString('N')+'.tmp')
+$archive=[IO.Compression.ZipFile]::Open($tmp,[IO.Compression.ZipArchiveMode]::Create)
+try{
+  foreach($name in $files){
+    $entry=$archive.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
+    # Stable timestamps keep repeated builds on the same toolchain comparable.
+    $entry.LastWriteTime=[DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+    $inputStream=[IO.File]::OpenRead((Join-Path $source $name))
+    try{
+      $outputStream=$entry.Open()
+      try{$inputStream.CopyTo($outputStream)}finally{$outputStream.Dispose()}
+    }finally{$inputStream.Dispose()}
+  }
+} finally {$archive.Dispose()}
+Move-Item -LiteralPath $tmp -Destination $zip -Force
+$hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$zip.sha256","$hash  $filename"+[char]10,[Text.Encoding]::ASCII)
+[IO.File]::WriteAllText((Join-Path $out.FullName 'notes.md'),$notes,[Text.UTF8Encoding]::new($false))
+Write-Output "$hash  $filename"
 

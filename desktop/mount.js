@@ -123,7 +123,7 @@ function mount({container,model}){
       const rgb=getComputedStyle(footer).color.match(/[\d.]+/g)?.slice(0,3).map(Number)
       host.toggleAttribute('dark',!!rgb&&rgb[0]+rgb[1]+rgb[2]>495)
       const signature=[width,model?.offsetWidth,context.hidden,speed.hidden,host.hidden,
-        context.textContent.length,speed.textContent.length,prefs.style,allowance.hidden,allowance.childElementCount,devicePixelRatio].join(':')
+        context.textContent.length,speed.textContent.length,prefs.style,prefs.iconsOnly,allowance.hidden,allowance.childElementCount,devicePixelRatio].join(':')
       if(signature===measured&&(!separate||separate.isConnected)){later();return}
       measured=signature;latestWidth=width
       container.style.display='inline-flex'
@@ -188,7 +188,7 @@ function mount({container,model}){
       context.prepend(ring)
       context.classList.toggle('warn',prefs.warn&&p>=prefs.threshold)
       host.toggleAttribute('gray',prefs.style==='gray')
-      host.toggleAttribute('symbols',prefs.style==='icons')
+      host.toggleAttribute('symbols',prefs.iconsOnly)
       const available=(detail.speed?.quota?.windows||[]).filter(usable).sort((a,b)=>b.used-a.used)
       const match=key=>w=>key==='week'?w.min===10080:key==='hour'?w.min===300:key!=='off'
       const windows=available.filter(match(prefs.quota)).slice(0,prefs.quota==='both'?2:1)

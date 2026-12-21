@@ -13,7 +13,7 @@
     editing=false
     clearTimeout(noticeTimer)
     modal.querySelector('[role=status]').textContent=''
-    tab=next;query=model=session=result='';pageNo=0
+    tab=next;query=model=session=result=sourceFilter='';pageNo=0
     if(!report&&next!=='settings')queueHistory()
     paint(true)
   }
@@ -27,11 +27,13 @@
     if('close' in d)return modal.close()
     if('refresh' in d){queueHistory();b.setAttribute('aria-busy','true');if(!report)paint();return}
     if(d.tab||d.go)return navigate(d.tab||d.go)
-    if('alerts' in d){tab='events';model=session=query='';pageNo=0;result='cache';return paint(true)}
+    if('alerts' in d||d.source||d.project){
+      tab='events';model=session='';query=d.project||'';sourceFilter=d.source||'';pageNo=0
+      result='alerts' in d?'cache':''
+      return paint(true)
+    }
     if(d.heat)heat=d.heat
     else if(d.projectMetric)projectMetric=d.projectMetric
-    else if(d.project){tab='events';query=d.project;model=session=result='';pageNo=0;return paint(true)}
-    else if('detail' in d)detailOpen=!detailOpen
     else if(d.page){pageNo+=Number(d.page);return paint(true)}
     else if(d.group){group=d.group;query='';return paint(true)}
     else if(d.color){prefs.tint=d.color;savePrefs()}
@@ -77,11 +79,19 @@
   function handleChange({target:el}){
     const id=el.dataset.pref
     if(Object.hasOwn(options,id)){
-      prefs[id]=el.type==='checkbox'?el.checked:el.type==='range'?el.valueAsNumber:el.value
+      if(id==='fx'){
+        if(!el.validity.valid){
+          el.value=prefs.fx||''
+          return notice('汇率需在 0.0001 到 10000 之间')
+        }
+        prefs.fx=el.value?el.valueAsNumber:0
+      }else prefs[id]=el.type==='checkbox'?el.checked:el.type==='range'?el.valueAsNumber:el.value
       savePrefs()
+      const count=modal.querySelector('[data-source-count]')
+      if(count)count.textContent=enabledCount()+' / '+extraSources.length
       const preview=modal.querySelector('[data-preview]')
       if(preview)preview.innerHTML=previewOptions()
-      if(id==='tint')paint()
+      if(id==='tint'||id==='currency')paint()
       return
     }
     switch(el.dataset.filter){
@@ -90,6 +100,7 @@
       case 'until':until=el.value;break
       case 'model':model=el.value;break
       case 'session':session=el.value;break
+      case 'source':sourceFilter=el.value;break
       case 'result':result=el.value;break
       default:return
     }
@@ -158,7 +169,7 @@
     window.addEventListener('resize',positionDashboard,{signal})
     window.addEventListener('popstate',()=>box.close(),{signal})
     document.body.append(shell)
-    group='general';range=prefs.range;detailOpen=false;heat=projectMetric='total'
+    group='general';range=prefs.range;heat=projectMetric='total'
     box.open=true
     if(firstTab!=='settings')queueHistory()
     entry?.setAttribute('aria-current','page')

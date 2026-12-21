@@ -22,7 +22,27 @@ export function locate(id,day) {
     if(real.startsWith(fs.realpathSync(root)+path.sep)) return real
   }
 }
-export function stats(file){
+// Opt-in footer. Resolve the context band per request, before accumulating
+// token counts. A long turn can consist entirely of short-context requests.
+function addRoundUsage(round,model,u,limit){
+  const valid=typeof model==='string'&&/^[\w.:-]{1,90}$/.test(model)
+  const name=valid?model:'',long=u.input_tokens>limit
+  const parts=round.parts??=[]
+  let part=parts.find(p=>p.model===name&&p.long===long)
+  if(!part){
+    part={model:name,long,input:0,output:0,cached:0,written:0}
+    parts.push(part)
+  }
+  const written=u.cache_write_input_tokens??0
+  if(![u.input_tokens,u.output_tokens,u.cached_input_tokens,written].every(n=>Number.isSafeInteger(n)&&n>=0)||
+      u.input_tokens<u.cached_input_tokens+written){
+    round.incomplete=true
+    return
+  }
+  part.input+=u.input_tokens;part.output+=u.output_tokens
+  part.cached+=u.cached_input_tokens;part.written+=written
+}
+export function stats(file,footerLimit=0){
   const seen=new Set(), running=new Set(), series=[]
   const rounds=[]
   let round
@@ -76,6 +96,7 @@ export function stats(file){
     if(p.response_id)seen.add(p.response_id)
     model=p.model||model;total=p.thread_token_usage;last=usage=p.usage;steps++
     if(round){
+      if(footerLimit>0)addRoundUsage(round,p.model,last,footerLimit)
       round.input+=last.input_tokens||0
       round.output+=last.output_tokens||0
       round.cached+=last.cached_input_tokens||0

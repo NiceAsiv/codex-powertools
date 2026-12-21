@@ -14,7 +14,7 @@ const live=process.argv[2]
 const home=live?null:fs.mkdtempSync(path.join(os.tmpdir(),'powertools-test-'))
 try{
   if(home)process.env.CODEX_HOME=home
-  const {default:make}=await import('./dist/backend/main.mjs')
+  const {default:make,stats}=await import('./dist/backend/main.mjs')
   const backend=make()
   const day=live?process.argv[3]:'2025/01/03',id=live||randomUUID()
   const call=async kind=>(await backend.inspect({id,day,kind}))?.result
@@ -42,10 +42,11 @@ try{
     })
     assert.equal(sampleRates.rates['gpt-example-codex'].short[0],2)
     const lib=fs.readFileSync(new URL('pricing.js',import.meta.url),'utf8').replace('/*RATES*/{}','sampleRates')
-    const estimate=runInNewContext(lib+'\ncharge',{sampleRates,stored:()=>null,num:n=>Number.isFinite(n)&&n>=0})
+    const estimate=runInNewContext(lib+'\ncharge',{sampleRates,prefs:{basis:'custom'},stored:()=>null,num:n=>Number.isFinite(n)&&n>=0})
     const u={model:'gpt-test',input:272000,output:10,cached:100,written:20}
     assert.equal(estimate(u),(272000-120+40+10+60)/1e6)
     assert.equal(estimate({...u,input:272001}),((272001-120)*2+60+20+80)/1e6)
+    assert.equal(estimate({...u,input:544000,output:20,cached:200,written:40},false),estimate(u)*2)
     assert.equal(estimate({...u,model:'codex-auto-review'}),null)
     console.log('OK: standard-only pricing, cache accounting, long threshold, grouped models, malformed source')
     const dir=path.join(home,'sessions',day)
@@ -67,6 +68,9 @@ try{
     assert.equal(r.ttft,1200)
     assert.equal(r.rounds[0].requests,2)
     assert.equal(r.rounds[0].duration,11000)
+    assert.equal(r.rounds[0].parts,undefined)
+    assert.deepEqual(stats(file,1000).rounds[0].parts,[{model:'mock',long:false,input:1600,cached:800,written:0,output:400}])
+    assert.equal(stats(file,799).rounds[0].parts[0].long,true)
     const c=await call('context')
     assert.equal(c.total,1000)
     assert.equal(c.categories.reduce((s,v)=>s+v.tokens,0),1000)
@@ -95,6 +99,8 @@ try{
     assert.equal(report.sessions.length,2)
     assert.equal(report.rows.find(r=>r.kind==='error').reason,'额度或频率限制')
     assert.equal(report.sessions.find(s=>s.cli).project,'example')
+    assert.equal(report.sessions.find(s=>s.cli).source,'cli')
+    assert.equal(report.sessions.find(s=>s.current).source,'desktop')
     assert.equal(report.sessions.filter(s=>s.current).length,1)
     assert.equal(report.quota.windows[0].reset,1700005500000)
     assert.equal(report.rows.filter(r=>r.model==='gpt-local').length,1)
@@ -129,6 +135,29 @@ try{
     assert.equal(snapshot().rows.length,23)
     fs.unlinkSync(extra)
     assert.equal(scan(root,id,restored).sessions.length,1)
+    for(const [other,source] of [[{other:'guardian'},'review'],[{thread_spawn:{parent_thread_id:id}},'agent']]){
+      add('session_meta',{source:{subagent:other},originator:'Codex Desktop',base_instructions:{text:'PRIVATE'}})
+      add('token_usage_record',{model:'mock',response_id:'child-request',usage})
+      add('event_msg',{type:'token_count',rate_limits:{secondary:{window_minutes:10080,used_percent:20}}})
+      const fresh=scan(root,id,restored)
+      assert.equal(fresh.sessions.filter(s=>s.source===source).length,1)
+      assert.equal(fresh.quota.windows[0].min,300)
+      assert.equal(fresh.quotas[source].windows[0].min,10080)
+      assert.deepEqual(scan(root,'',restored).quotas,fresh.quotas)
+      const old=[...restored.values()].find(c=>c.source===source)
+      delete old.source
+      const offset=old.offset
+      restored.dirty=false
+      const migrated=scan(root,id,restored)
+      assert.deepEqual(migrated.rows,fresh.rows)
+      assert.deepEqual(migrated.sessions,fresh.sessions)
+      assert.equal(old.offset,offset)
+      assert.equal(restored.dirty,true)
+      assert.ok(!JSON.stringify(migrated).includes(id)&&!JSON.stringify(migrated).includes('PRIVATE'))
+      fs.unlinkSync(extra)
+      scan(root,id,restored)
+    }
+    console.log('OK: separate review/agent/CLI sources, global quota independent of selection, header-only cache migration')
     const sample=(sec,cached,input=20000,model='mock')=>write(sec,'token_usage_record',{
       response_id:'cache-'+sec,model,usage:{input_tokens:input,output_tokens:10,cached_input_tokens:cached}})
     sample(400,16000)
