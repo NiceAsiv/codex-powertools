@@ -14,8 +14,15 @@ try {
   $env:CODEX_HOME=$testHome
   $env:CODEX_ELECTRON_USER_DATA_PATH=$profilePath
   $app.Profiles=@($profilePath)
-  $arguments=@(('--user-data-dir="'+$profilePath+'"'),'--no-first-run',$ptFlags)
-  $child=Start-Process -FilePath $app.Exe -ArgumentList $arguments -WindowStyle Hidden -PassThru
+  $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+  & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$case\test.dll" "$PSScriptRoot\dist\tray.cs"
+  if($LASTEXITCODE){throw 'Tray test build failed'}
+  [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$case\test.dll"))
+  $launch=[LaunchGuard]::DesktopStart($app.Exe)
+  if($launch.Arguments -ne $ptFlags){throw 'Launch flags do not match the classifier'}
+  $launch.Arguments='--user-data-dir="'+$profilePath+'" --no-first-run '+$launch.Arguments
+  $launch.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+  $child=[Diagnostics.Process]::Start($launch)
   $deadline=[DateTime]::UtcNow.AddSeconds(90)
   do {
     Start-Sleep -Milliseconds 650
@@ -65,11 +72,14 @@ try {
     Write-Output "Isolated client exited: $($child.HasExited)"
   }
   if(!$child -or $child.HasExited){
-    Start-Sleep -Milliseconds 700
+    Start-Sleep -Milliseconds 1500
     $tempRoot=(Resolve-Path -LiteralPath $env:TEMP).Path
     $actual=(Resolve-Path -LiteralPath $case).Path
     if((Split-Path $actual) -eq $tempRoot -and (Split-Path $actual -Leaf) -match '^codex-powertools-test-[a-f0-9]{32}$' -and !(Get-Item -LiteralPath $actual).LinkType){
-      Remove-Item -LiteralPath $actual -Recurse -Force -ErrorAction SilentlyContinue
+      for($attempt=0;$attempt -lt 3 -and (Test-Path -LiteralPath $actual);$attempt++){
+        Remove-Item -LiteralPath $actual -Recurse -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 1
+      }
     }
   }
 }

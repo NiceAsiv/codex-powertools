@@ -29,5 +29,5 @@ for(const name of ['install.ps1','uninstall.ps1','start.ps1','tray.cs']){
   fs.writeFileSync('dist/'+name,'\ufeff'+read(name).replace(/^\ufeff/,''))
 }
 copy('README.md','README.md')
-fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.8.0',variant:'desktop',license:'MIT',type:'module'},null,2))
-console.log('Built codex-powertools desktop 0.8.0 in desktop/dist')
+fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.8.1',variant:'desktop',license:'MIT',type:'module'},null,2))
+console.log('Built codex-powertools desktop 0.8.1 in desktop/dist')

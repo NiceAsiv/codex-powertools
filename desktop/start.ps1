@@ -1,11 +1,16 @@
-param([switch]$Check, [int]$OnLaunch=0, [long]$Born=0, [switch]$AutoOpen)
+param([switch]$Check, [int]$OnLaunch=0, [long]$Born=0, [switch]$AutoOpen,
+      [switch]$AttachOnly, [int]$TrayOwner=0, [uint32]$InputStamp=0)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 . "$PSScriptRoot\native-common.ps1"
 $state=Join-Path $PSScriptRoot 'launcher.status'
 $enabled=Join-Path $PSScriptRoot 'launcher.enabled'
+$forceEnabled=Join-Path $PSScriptRoot 'force-on-timeout.enabled'
 function Write-PTState($value){
   Set-Content -LiteralPath $state -Value $value -Encoding ASCII
+  if($value -notin 'connected','idle','starting'){
+    Set-Content -LiteralPath "$PSScriptRoot\last-launch.status" -Value ("{0:O} {1}" -f [datetime]::Now,$value) -Encoding ASCII
+  }
 }
 function Test-PTSingleMain($app,$owner) {
   $session=(Get-Process -Id $PID).SessionId
@@ -13,23 +18,61 @@ function Test-PTSingleMain($app,$owner) {
     Where-Object {$_.ExecutablePath -eq $app.Exe -and $_.CommandLine -notmatch '(?:^|\s)--type='})
   return ($main.Count -eq 1 -and $main[0].ProcessId -eq $owner -and (Get-PTLaunchKind $app $main[0].CommandLine) -eq 'plain')
 }
+function Test-PTTray($birth){
+  if(!$TrayOwner -or !(Test-Path -LiteralPath $enabled)){return $false}
+  $tray=Get-Process -Id $TrayOwner -ErrorAction SilentlyContinue
+  return ($tray -and !$tray.HasExited -and $tray.Path -eq "$PSScriptRoot\PowerTools.Tray.exe" -and
+    $tray.SessionId -eq (Get-Process -Id $PID).SessionId -and $tray.StartTime.ToUniversalTime().Ticks -lt $birth)
+}
+function Test-PTIdle($process,$window){
+  return ($InputStamp -and [LaunchGuard]::NoOtherWindow($process.Id,$window) -and
+    [LaunchGuard]::InputStamp() -eq $InputStamp)
+}
 function Request-PTClose($app,$process,$birth) {
   if(!$process -or $process.HasExited -or $process.Path -ne $app.Exe -or
      $process.StartTime.ToUniversalTime().Ticks -ne $birth -or
-     !(Test-PTSingleMain $app $process.Id)){return $false}
+     !(Test-PTSingleMain $app $process.Id) -or !(Test-PTTray $birth)){
+    Write-PTState 'client-changed';return $false
+  }
   $process.Refresh()
   $age=([datetime]::UtcNow-$process.StartTime.ToUniversalTime()).TotalSeconds
-  if($process.HasExited -or $age -lt 1 -or $age -gt 15 -or !$process.MainWindowHandle -or
-     !$process.Responding -or !(Test-Path -LiteralPath $enabled)){return $false}
-  # One WM_CLOSE to the new main window only. No retry or forced exit.
-  if(!$process.CloseMainWindow()){return $false}
-  return $process.WaitForExit(7500)
+  $window=$process.MainWindowHandle
+  if($process.HasExited -or $age -lt 1 -or $age -gt 15 -or $window -eq [IntPtr]::Zero -or
+     !$process.Responding){Write-PTState 'window-unavailable';return $false}
+  if(!(Test-PTIdle $process $window)){Write-PTState 'input-changed';return $false}
+  $allowForce=Test-Path -LiteralPath $forceEnabled -PathType Leaf
+  Write-PTState 'closing'
+  if(!$process.CloseMainWindow()){Write-PTState 'close-refused';return $false}
+  if($process.WaitForExit(7500)){Write-PTState 'closed-normally';return $true}
+  if(!$allowForce -or !(Test-Path -LiteralPath $forceEnabled -PathType Leaf)){
+    Write-PTState 'close-timeout';return $false
+  }
+  # Revalidate the same process object, generation, app, tray and session.
+  # A missed WM_CLOSE, extra window, user activity or changed PID cancels escalation.
+  if($process.HasExited){return $true}
+  if(!(Test-PTSingleMain $app $process.Id) -or !(Test-PTTray $birth)){
+    Write-PTState 'client-changed';return $false
+  }
+  $process.Refresh()
+  if($process.HasExited){return $true}
+  if($process.Path -ne $app.Exe -or $process.StartTime.ToUniversalTime().Ticks -ne $birth -or
+     ([datetime]::UtcNow-$process.StartTime.ToUniversalTime()).TotalSeconds -gt 28 -or
+     !(Test-Path -LiteralPath $forceEnabled -PathType Leaf) -or !(Test-Path -LiteralPath $enabled)){
+    Write-PTState 'client-changed';return $false
+  }
+  if(!(Test-PTIdle $process $window)){Write-PTState 'input-changed';return $false}
+  # One verified new main process only. Never kill a process tree or by name.
+  $process.Kill()
+  if(!$process.WaitForExit(5000)){Write-PTState 'still-running';return $false}
+  Write-PTState 'closed-after-timeout'
+  return $true
 }
 function Start-PTDesktop {
   $app=Get-PTApp
-  $runtime=Get-PTRuntime $app
+  if($OnLaunch){[void][Reflection.Assembly]::LoadFrom("$PSScriptRoot\PowerTools.Tray.exe")}
   $instances=@(Get-PTInstances $app)
   if($Check){
+    $runtime=Get-PTRuntime $app
     & $runtime --check "$PSScriptRoot\main.mjs"
     if($LASTEXITCODE){throw 'main.mjs check failed'}
     $version=(Get-Content -LiteralPath "$PSScriptRoot\package.json" -Raw | ConvertFrom-Json).version
@@ -37,19 +80,20 @@ function Start-PTDesktop {
     $tray=if(Get-Process -Name PowerTools.Tray -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq "$ptRoot\PowerTools.Tray.exe"}){
       Get-Content -Encoding UTF8 -LiteralPath "$ptRoot\tray.status" -First 1 -ErrorAction SilentlyContinue
     }else{'off'}
-    [pscustomobject]@{PowerTools=$version;Codex=$app.Version;Clients=($instances.Kind -join ',');Launcher=$status;Tray=$tray}
+    $last=Get-Content -LiteralPath "$PSScriptRoot\last-launch.status" -First 1 -ErrorAction SilentlyContinue
+    [pscustomobject]@{PowerTools=$version;Codex=$app.Version;Clients=($instances.Kind -join ',');Launcher=$status;Tray=$tray;ForceOnTimeout=(Test-Path -LiteralPath $forceEnabled);LastLaunch=$last}
     return
   }
   if($instances.Count -gt 1){Write-PTState 'multiple-clients';return}
   $current=$instances|Select-Object -First 1
-  if(($OnLaunch -and $current.Owner -ne $OnLaunch) -or ($AutoOpen -and $current.Kind -eq 'plain')){
+  if(($OnLaunch -and $current.Owner -ne $OnLaunch) -or (($AutoOpen -or $AttachOnly) -and $current.Kind -eq 'plain')){
     Write-PTState 'client-changed';return
   }
   if($current.Kind -eq 'plain'){
     $process=Get-Process -Id $current.Owner -ErrorAction SilentlyContinue
     if($process -and $process.Path -ne $app.Exe){Write-PTState 'client-changed';return}
     if($OnLaunch){
-      if(!(Request-PTClose $app $process $Born)){Write-PTState 'skipped';return}
+      if(!(Request-PTClose $app $process $Born)){return}
     }else{
       Write-PTState 'waiting-for-user-exit'
       while($process -and !$process.WaitForExit(2000)){
@@ -59,17 +103,17 @@ function Start-PTDesktop {
     # Re-resolve the Store path after updates. Do not close a newly opened client.
     Start-Sleep -Milliseconds 600
     $app=Get-PTApp
-    $runtime=Get-PTRuntime $app
     $instances=@(Get-PTInstances $app)
     if($instances.Count -gt 1 -or $instances.Kind -contains 'plain'){Write-PTState 'client-changed';return}
     $current=$instances|Select-Object -First 1
   }
   if(!(Test-Path -LiteralPath $enabled)){Write-PTState 'cancelled';return}
   Write-PTState 'starting'
-  if(!$current){
+  if(!$current -and !$AttachOnly){
     # The main Codex window is the user-facing application.
     Start-Process -FilePath $app.Exe -ArgumentList $ptFlags -WindowStyle Normal
   }
+  $runtime=Get-PTRuntime $app
   $deadline=[datetime]::UtcNow.AddSeconds(60)
   do{
     Start-Sleep -Milliseconds 750

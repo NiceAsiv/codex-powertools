@@ -22,7 +22,7 @@ function reportMount(page){
   try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
 }
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.version==="0.8.0" && globalThis.__codexPowerTools.uiRevision===2 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.8.1" && globalThis.__codexPowerTools.uiRevision===2 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
@@ -46,7 +46,7 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.8.0' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.8.1' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }

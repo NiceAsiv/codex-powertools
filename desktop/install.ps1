@@ -1,5 +1,5 @@
 # Installer for the standalone desktop variant, based on the upstream installer.
-param([switch]$EnableTray, [switch]$ReopenAfterExit)
+param([switch]$EnableTray, [switch]$ReopenAfterExit, [switch]$ForceOnTimeout)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\native-common.ps1"
 $app=Get-PTApp
@@ -8,6 +8,7 @@ $login=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex PowerTools.lnk
 $tray=Join-Path $ptRoot 'PowerTools.Tray.exe'
 $trayDescription='Codex PowerTools (codex-powertools-tray)'
 if($ReopenAfterExit -and !$EnableTray){throw 'ReopenAfterExit requires EnableTray'}
+if($ForceOnTimeout -and !$EnableTray){throw 'ForceOnTimeout requires EnableTray'}
 if($EnableTray -or (Test-Path -LiteralPath $login)){
   $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($login)
   if((Test-Path -LiteralPath $login) -and ($shortcut.TargetPath -ne $tray -or $shortcut.Description -ne $trayDescription)){throw 'A different startup shortcut already exists.'}
@@ -49,6 +50,9 @@ Get-ChildItem -LiteralPath "$PSScriptRoot\licenses" -File -Filter 'LICENSE*' | C
 Set-Content -LiteralPath "$ptRoot\launcher.enabled" -Value '1' -Encoding ASCII
 if($EnableTray){
   Set-Content -LiteralPath "$ptRoot\app.name" -Value $app.Name -Encoding ASCII
+  if($ForceOnTimeout){
+    Set-Content -LiteralPath "$ptRoot\force-on-timeout.enabled" -Value 1 -Encoding ASCII
+  }
   $shortcut.TargetPath=$tray
   $shortcut.Description=$trayDescription
   $shortcut.Arguments=''

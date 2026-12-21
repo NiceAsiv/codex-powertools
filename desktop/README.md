@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.8.0 · MIT
+Windows 商店版 Codex · v0.8.1 · MIT
 
 输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。
 
@@ -18,11 +18,13 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray -ReopenAfterExit
 
 - **手动启动**。首次安装时运行 `install.cmd`，使用桌面上的 **Codex PowerTools**。已经开启托盘的用户更新时会保留原选择。
 
-托盘助手只对刚启动的单个普通窗口请求一次正常关闭。确认进程退出后，才会带参数重新打开。遇到多开、特殊启动参数、无响应或退出被取消，助手会跳过。关闭窗口后如果 Codex 还留在系统托盘，请从 Codex 菜单完全退出。需要时可以右键 PowerTools 托盘图标，点 **打开 Codex PowerTools**。
+托盘助手只对刚启动的单个普通窗口请求一次正常关闭。确认进程退出后，才会带参数重新打开。点窗口右上角的叉可能只会隐藏到托盘。需要完整退出时，在 Codex 里按 **Ctrl+Q** 或点菜单里的退出。
+
+**可选的超时处理**　右键 PowerTools 托盘图标，勾选「新窗口关闭超时后强制退出」。也可以在上面的安装命令末尾追加 `-ForceOnTimeout`。首次安装默认关闭。正常关闭超过 7.5 秒后，助手复核进程、启动时间和窗口，满足条件才结束这个新进程一次。**未保存内容可能丢失。** 已在运行的旧窗口、多开、弹窗、启动参数不同或检测到新输入时会跳过。启动时请等待，移动鼠标也可能被 Windows 记作新输入。
 
 ## 自动加载状态
 
-托盘提示 **等待你完全退出 Codex** 时可以继续工作。显示 **PowerTools 已加载** 后，在左侧插件附近就能看到入口。若重开后没有出现，运行下面的命令检查安装版本、窗口和托盘状态。
+托盘提示 **等待你按 Ctrl+Q 退出 Codex** 时可以继续工作。退出后等它自动重开，不用再点任务栏。显示 **PowerTools 已加载** 后，在左侧插件附近就能看到入口。若重开后没有出现，运行下面的命令检查安装版本、窗口和托盘状态。`LastLaunch` 会保留最近一次切换的时间和结果。
 
 ```powershell
 powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -Check

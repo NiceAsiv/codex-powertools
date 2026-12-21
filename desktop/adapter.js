@@ -62,7 +62,7 @@ let data=null,detail={},anchor,unmount,selected='',want=false
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
   return {
-    version:'0.8.0',uiRevision:2,receive,
+    version:'0.8.1',uiRevision:2,receive,
     probe(){sync();return {id:selected,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!entry?.isConnected}},
     dispose(){
       clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove()

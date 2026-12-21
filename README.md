@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>在模型名旁边看上下文和生成速度，点左侧 PowerTools 看整段对话的用量。</p>
-  <p>v0.8.0 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.8.1 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
@@ -39,7 +39,7 @@ cd desktop\dist
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray -ReopenAfterExit
 ```
 
-安装后照常工作。等你完全退出这次打开的 Codex，助手会自动重开一次。以后助手随 Windows 登录启动，只对新开的普通窗口请求一次正常关闭，退出成功才重开。多开、取消退出或留在托盘时会跳过。
+装好后，在 Codex 里按 **Ctrl+Q** 完全退出一次，等它自己重开。以后仍然可以用原来的任务栏图标。托盘助手会尝试把新开的普通窗口切到增强模式。默认关闭超时就跳过，右键托盘图标可以单独开启超时强制退出。开启前请留意未保存内容可能丢失。
 
 如果不需要随登录启动，首次安装运行 `install.cmd`，通过桌面的 **Codex PowerTools** 打开。
 
