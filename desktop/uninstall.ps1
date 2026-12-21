@@ -2,6 +2,11 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot\native-common.ps1"
 $login=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex PowerTools.lnk'
 $ws=New-Object -ComObject WScript.Shell
+$entry=Join-Path ([Environment]::GetFolderPath('Programs')) 'Codex PowerTools.lnk'
+if(Test-Path -LiteralPath $entry){
+  $s=$ws.CreateShortcut($entry)
+  if($s.Description -eq 'Codex PowerTools (codex-powertools-start-menu)' -and $s.TargetPath -eq "$ptRoot\PowerTools.Tray.exe"){Remove-Item -LiteralPath $entry}
+}
 if(Test-Path -LiteralPath $login){
   $s=$ws.CreateShortcut($login)
   if($s.Description -eq 'Codex PowerTools (codex-powertools-tray)' -and $s.TargetPath -eq "$ptRoot\PowerTools.Tray.exe"){

@@ -25,7 +25,7 @@
     const heading=`<div class="spaced page-title"><b>${tabs[tab]}</b><small>${tab==='settings'?'仅保存在本机':d?'当前会话':'暂无记录'}</small></div>`
     if(tab==='settings'){
       target.innerHTML=heading+`<div class="card settings">${['context','speed'].map((name,i)=>`<label class="row"><span class="name">${ico(i?'gauge':'stack')}${i?'生成速度':'上下文占用'}</span><input type="checkbox" data-pref="${name}" ${prefs[name]?'checked':''}></label>`).join('')}</div>
-        <div class="card about"><div class="spaced"><b>Codex PowerTools</b><span class="sub">v0.8.1</span></div><p>把鼠标移到模型旁的数字上查看明细。单击固定，再按 Esc 收起。</p><p class="sub">速度按请求间隔估算。上下文分类使用本地分词器，合计以会话日志为准。</p></div>`
+        <div class="card about"><div class="spaced"><b>Codex PowerTools</b><span class="sub">v0.8.2</span></div><p>把鼠标移到模型旁的数字上查看明细。单击固定，再按 Esc 收起。</p><p class="sub">速度按请求间隔估算。上下文分类使用本地分词器，合计以会话日志为准。</p></div>`
     }else if(!d){
       target.innerHTML=heading+`<div class="card about">${ico('info')}<b>等待本地会话用量</b><p>打开已有对话，或等模型完成一次请求。收到日志后这里会自动更新。</p></div>`
     }else{

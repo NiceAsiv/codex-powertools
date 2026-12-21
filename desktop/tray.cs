@@ -42,65 +42,90 @@ sealed class PowerTools : ApplicationContext {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly NotifyIcon icon = new NotifyIcon();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-    readonly ToolStripMenuItem state = new ToolStripMenuItem();
-    readonly ToolStripMenuItem cancel = new ToolStripMenuItem("取消这次重开");
-    readonly ToolStripMenuItem pause = new ToolStripMenuItem("暂停自动加载");
-    readonly ToolStripMenuItem fallback = new ToolStripMenuItem("新窗口关闭超时后强制退出");
     readonly DateTime started = DateTime.UtcNow;
     readonly string name;
     readonly Icon image;
+    readonly EventWaitHandle openRequest = new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CodexPowerTools.Open");
     Process observed, launcher;
     DateTime nextScan;
-    string reopenPath;
-    bool reopen;
+    string reopenPath, state;
+    bool launchedDirectly;
+    PanelUI.Flyout menu;
+    bool reopen, paused;
     string FileIn(string file) { return Path.Combine(root, file); }
+    bool Active {get {return observed!=null && !observed.HasExited;}}
+    bool Busy {get {return launcher!=null && !launcher.HasExited;}}
     void Status(string s) {
-        if (state.Text == s) return;
-        state.Text = s;
+        if (state == s) return;
+        state = s;
         icon.Text = "Codex PowerTools · " + s;
         try { File.WriteAllText(FileIn("tray.status"), s); } catch (IOException) {}
+        SyncPanel();
     }
-
+    void SyncPanel() {
+        if(menu!=null)menu.Refresh(state,reopen,Active||Busy,state=="PowerTools 已加载",Busy,!paused,
+                                    File.Exists(FileIn("force-on-timeout.enabled")));
+    }
+    void ShowPanel() {
+        try {
+            if(menu==null) menu=new PanelUI.Flyout(Command);
+            SyncPanel();
+            menu.Pop();
+        } catch(Exception) {
+            menu=null;
+            Status("面板未打开，请再点一次");
+        }
+    }
+    void Command(string action) {
+        try {
+            switch(action) {
+            case "exit": ExitThread();return;
+            case "folder": Process.Start("explorer.exe","\""+root.TrimEnd('\\')+"\"");return;
+            case "auto":
+                paused=!paused;
+                if(paused) {
+                    File.WriteAllText(FileIn("paused"),"1");
+                    if(reopen)CancelWait();
+                }else File.Delete(FileIn("paused"));
+                nextScan=DateTime.UtcNow;
+                if(!Busy)Status(paused?"已暂停":Active?"当前窗口未加载":"等待新窗口");
+                break;
+            case "force":
+                string flag=FileIn("force-on-timeout.enabled");
+                if(File.Exists(flag)) File.Delete(flag);else File.WriteAllText(flag,"1");
+                break;
+            case "cancel": CancelWait();break;
+            case "show": ShowCodex();break;
+            case "open": case "arm":
+                if(Busy) { ShowCodex();return; }
+                if(Active) { ArmReopen(observed);ShowCodex(); }
+                else Launch("");
+                break;
+            }
+            SyncPanel();
+        }catch(Exception){Status("操作未完成，请重试");}
+    }
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int mode);
+    void ShowCodex() {
+        foreach (var p in Process.GetProcessesByName(name)) using(p) {
+            if (p.MainWindowHandle==IntPtr.Zero || !IsCodex(p)) continue;
+            if(IsIconic(p.MainWindowHandle))ShowWindowAsync(p.MainWindowHandle,9);
+            SetForegroundWindow(p.MainWindowHandle);return;
+        }
+        // Opening a second copy activates an existing tray-only Codex window.
+        if(Active && IsCodex(observed))Process.Start(observed.MainModule.FileName).Dispose();
+    }
     PowerTools(string[] args) {
         name = File.ReadAllText(FileIn("app.name")).Trim();
         if (name != "ChatGPT" && name != "Codex") throw new InvalidDataException();
-        var menu = new ContextMenuStrip();
-        menu.ShowImageMargin = true;
-        state.Enabled = false;
-        menu.Items.Add(state);
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("打开 Codex PowerTools", null, delegate {
-            if (observed != null && !observed.HasExited) {
-                if (launcher != null && !launcher.HasExited) return;
-                ArmReopen(observed);
-                return;
-            }
-            Launch("");
-        });
-        menu.Items.Add(cancel);
-        cancel.Visible = false;
-        cancel.Click += delegate { CancelWait(); };
-        pause.CheckOnClick = true;
-        pause.CheckedChanged += delegate {
-            if (pause.Checked) CancelWait();
-            nextScan = DateTime.UtcNow;
-            Status(pause.Checked ? "已暂停" : "等待新窗口");
-        };
-        menu.Items.Add(pause);
-        fallback.CheckOnClick = true;
-        fallback.Checked = File.Exists(FileIn("force-on-timeout.enabled"));
-        fallback.ToolTipText = "只处理刚启动的普通 Codex，未保存内容可能丢失";
-        fallback.CheckedChanged += delegate {
-            var file = FileIn("force-on-timeout.enabled");
-            if (fallback.Checked) File.WriteAllText(file,"1");
-            else File.Delete(file);
-        };
-        menu.Items.Add(fallback);
-        menu.Items.Add("打开安装目录", null, delegate { Process.Start("explorer.exe", "\"" + root.TrimEnd('\\') + "\""); });
-        menu.Items.Add("退出托盘助手", null, delegate { ExitThread(); });
+        paused=File.Exists(FileIn("paused"));
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
-        icon.ContextMenuStrip = menu;
+        icon.MouseUp+=delegate(object sender,MouseEventArgs e){
+            if(e.Button==MouseButtons.Left||e.Button==MouseButtons.Right)ShowPanel();
+        };
         Status("等待新窗口");
         icon.Visible = true;
         int id;
@@ -115,7 +140,8 @@ sealed class PowerTools : ApplicationContext {
               catch (InvalidOperationException) { }
               catch (System.ComponentModel.Win32Exception) { }
         }
-        if (args.Length == 1) File.WriteAllText(FileIn("launcher.status"),reopen ? "waiting-for-user-exit" : "idle");
+        if (args.Length == 1 && args[0]=="--open")openRequest.Set();
+        if (args.Length == 1 && args[0]!="--open")File.WriteAllText(FileIn("launcher.status"),reopen ? "waiting-for-user-exit" : "idle");
         timer.Interval = reopen ? 120 : 850;
         timer.Tick += delegate {
             try { Tick(); }
@@ -123,17 +149,15 @@ sealed class PowerTools : ApplicationContext {
         };
         timer.Start();
     }
-    void ArmReopen(Process p) {
+    void ArmReopen(Process p,bool skipped=false) {
         reopenPath = p.MainModule.FileName;
         reopen = true;
-        cancel.Visible = true;
         timer.Interval = 120;
-        Status("等待你按 Ctrl+Q 退出 Codex");
+        Status(skipped?"检测到新输入，等待主动退出":"等待你按 Ctrl+Q 退出 Codex");
     }
     void CancelWait() {
         reopen = false;
         timer.Interval = 850;
-        cancel.Visible = false;
         Status("已跳过正在使用的窗口");
     }
     bool IsCodex(Process p) {
@@ -151,6 +175,7 @@ sealed class PowerTools : ApplicationContext {
         var ps = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         var args = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" +
             FileIn("start.ps1") + "\" " + flags;
+        launchedDirectly=flags=="-AttachOnly";
         launcher = Process.Start(new ProcessStartInfo(ps,args) {
             WorkingDirectory=root, UseShellExecute=false, CreateNoWindow=true, WindowStyle=ProcessWindowStyle.Hidden
         });
@@ -174,10 +199,23 @@ sealed class PowerTools : ApplicationContext {
     }
     void Tick() {
         if (!File.Exists(FileIn("launcher.enabled"))) { ExitThread(); return; }
+        if(openRequest.WaitOne(0)){
+            if(!Active && !Busy){
+                foreach(var p in Process.GetProcessesByName(name)){
+                    try{
+                        if(!Active && p.MainWindowHandle!=IntPtr.Zero && IsCodex(p)){observed=p;continue;}
+                    }finally{if(p!=observed)p.Dispose();}
+                }
+            }
+            Command("open");
+            if(reopen)ShowPanel();
+            return;
+        }
         if (launcher != null) {
             string result = File.Exists(FileIn("launcher.status")) ? File.ReadAllText(FileIn("launcher.status")).Trim() : "";
             if (!launcher.HasExited) {
                 if (result == "connected" || result == "waiting-for-sidebar") Status("等待 Codex 侧栏");
+                if (result == "composer-ready") Status("输入框已连接");
                 if (result == "sidebar-ready") Status("PowerTools 已加载");
                 if (result == "closing") Status("正在等待新窗口正常退出");
                 if (result == "waiting-for-user-exit") Status("等待你按 Ctrl+Q 退出 Codex");
@@ -185,10 +223,23 @@ sealed class PowerTools : ApplicationContext {
             }
             launcher.Dispose();
             launcher = null;
+            if (result=="early-exit" && launchedDirectly && !paused){
+                Launch("-AutoOpen");
+                return;
+            }
             if (result == "idle") Status("等待新窗口");
-            else if (result == "input-changed") Status("检测到输入，已跳过");
+            else if (result == "input-changed" && !paused && Active) {
+                // Never request another close. Keep this single voluntary exit armed.
+                ArmReopen(observed,true);
+                return;
+            }
+            else if (result == "extra-window") Status("检测到多个窗口");
+            else if (result == "client-changed") Status("启动期间窗口已更换");
+            else if (result == "window-unavailable") Status("窗口尚未就绪");
+            else if (result == "startup-error") Status("启动脚本运行失败");
             else if (result == "close-timeout") Status("关闭超时，已跳过");
             else if (result == "port-unavailable") Status("未发现本机调试端口");
+            else if (result == "early-exit") Status("Codex 已在启动时退出");
             else Status("已跳过，保留原窗口");
         }
         if (observed != null) {
@@ -199,9 +250,9 @@ sealed class PowerTools : ApplicationContext {
                 Reopen();
                 return;
             }
-            Status("等待新窗口");
+            if(state=="PowerTools 已加载" || state=="等待 Codex 侧栏")Status("等待新窗口");
         }
-        if (pause.Checked) { nextScan=DateTime.UtcNow; return; }
+        if (paused) { nextScan=DateTime.UtcNow; return; }
         foreach (var p in Process.GetProcessesByName(name)) {
             try {
                 if (observed != null || p.MainWindowHandle == IntPtr.Zero || !IsCodex(p)) continue;
@@ -224,6 +275,8 @@ sealed class PowerTools : ApplicationContext {
     protected override void ExitThreadCore() {
         timer.Stop();
         timer.Dispose();
+        if(menu!=null)menu.Close();
+        openRequest.Dispose();
         icon.Visible = false;
         icon.Dispose();
         image.Dispose();
@@ -231,10 +284,34 @@ sealed class PowerTools : ApplicationContext {
         if (launcher != null) launcher.Dispose();
         base.ExitThreadCore();
     }
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread] static void Main(string[] args) {
+        SetProcessDPIAware();
+        if(args.Length==1 && args[0]=="--preview"){
+            try{
+            foreach(bool dark in new bool[]{false,true}){
+                var commands=new System.Collections.Generic.List<string>();
+                var preview=new PanelUI.Flyout(delegate(string action){commands.Add(action);},dark);
+                preview.Refresh(dark?"PowerTools 已加载":"等待 Codex 退出",!dark,true,dark,dark,true,true);
+                preview.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-dark.png":"tray-light.png"));
+                preview.CheckMenu();
+                if(string.Join(",",commands)!=(dark?"auto,force,show":"auto,force,cancel"))throw new InvalidOperationException();
+                preview.Close();
+            }
+            }catch(Exception failure){
+                File.WriteAllText(Path.Combine(Environment.CurrentDirectory,"menu-test-error.txt"),failure.ToString());
+                Environment.ExitCode=1;
+            }
+            return;
+        }
         bool first;
         using (var mutex = new Mutex(true,@"Local\CodexPowerTools.Tray",out first)) {
-            if (!first) return;
+            if (!first) {
+                if(args.Length==1 && args[0]=="--open"){
+                    using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\CodexPowerTools.Open"))signal.Set();
+                }
+                return;
+            }
             Application.EnableVisualStyles();
             Application.Run(new PowerTools(args));
             mutex.ReleaseMutex();

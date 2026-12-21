@@ -14,9 +14,7 @@ try {
   $env:CODEX_HOME=$testHome
   $env:CODEX_ELECTRON_USER_DATA_PATH=$profilePath
   $app.Profiles=@($profilePath)
-  $csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-  & $csc /nologo /target:library /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "/out:$case\test.dll" "$PSScriptRoot\dist\tray.cs"
-  if($LASTEXITCODE){throw 'Tray test build failed'}
+  & "$PSScriptRoot\dist\tray-build.ps1" -OutputFile "$case\test.dll" -Library
   [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$case\test.dll"))
   $launch=[LaunchGuard]::DesktopStart($app.Exe)
   if($launch.Arguments -ne $ptFlags){throw 'Launch flags do not match the classifier'}

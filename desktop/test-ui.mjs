@@ -20,6 +20,14 @@ try {
  assert.equal(await c.textContent(),'32.2%')
  assert.equal(await page.locator('[data-powertools-entry]').count(),1)
  assert.equal(await page.locator('[data-powertools-slot=model]').count(),1)
+ assert.deepEqual(await page.evaluate(()=>[pt.probe().sidebar,pt.probe().composer]),[true,true])
+ assert.equal(await page.evaluate(()=>{
+   const row=document.querySelector('[data-powertools-entry]')
+   row.style.display='none'
+   const shown=pt.probe().sidebar
+   row.style.display='flex'
+   return shown
+ }),false)
  const snap=async name=>{
    await page.waitForTimeout(195)
    const b=await panel.boundingBox(),foot=await page.locator('footer').boundingBox()

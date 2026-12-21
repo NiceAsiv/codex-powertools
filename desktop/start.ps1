@@ -19,14 +19,19 @@ function Test-PTSingleMain($app,$owner) {
   return ($main.Count -eq 1 -and $main[0].ProcessId -eq $owner -and (Get-PTLaunchKind $app $main[0].CommandLine) -eq 'plain')
 }
 function Test-PTTray($birth){
-  if(!$TrayOwner -or !(Test-Path -LiteralPath $enabled)){return $false}
+  if(!$TrayOwner -or !(Test-Path -LiteralPath $enabled) -or (Test-Path -LiteralPath "$PSScriptRoot\paused")){return $false}
   $tray=Get-Process -Id $TrayOwner -ErrorAction SilentlyContinue
   return ($tray -and !$tray.HasExited -and $tray.Path -eq "$PSScriptRoot\PowerTools.Tray.exe" -and
     $tray.SessionId -eq (Get-Process -Id $PID).SessionId -and $tray.StartTime.ToUniversalTime().Ticks -lt $birth)
 }
 function Test-PTIdle($process,$window){
-  return ($InputStamp -and [LaunchGuard]::NoOtherWindow($process.Id,$window) -and
-    [LaunchGuard]::InputStamp() -eq $InputStamp)
+  if(![LaunchGuard]::NoOtherWindow($process.Id,$window)){
+    Write-PTState 'extra-window';return $false
+  }
+  if(!$InputStamp -or [LaunchGuard]::InputStamp() -ne $InputStamp){
+    Write-PTState 'input-changed';return $false
+  }
+  return $true
 }
 function Request-PTClose($app,$process,$birth) {
   if(!$process -or $process.HasExited -or $process.Path -ne $app.Exe -or
@@ -39,7 +44,7 @@ function Request-PTClose($app,$process,$birth) {
   $window=$process.MainWindowHandle
   if($process.HasExited -or $age -lt 1 -or $age -gt 15 -or $window -eq [IntPtr]::Zero -or
      !$process.Responding){Write-PTState 'window-unavailable';return $false}
-  if(!(Test-PTIdle $process $window)){Write-PTState 'input-changed';return $false}
+  if(!(Test-PTIdle $process $window)){return $false}
   $allowForce=Test-Path -LiteralPath $forceEnabled -PathType Leaf
   Write-PTState 'closing'
   if(!$process.CloseMainWindow()){Write-PTState 'close-refused';return $false}
@@ -60,7 +65,7 @@ function Request-PTClose($app,$process,$birth) {
      !(Test-Path -LiteralPath $forceEnabled -PathType Leaf) -or !(Test-Path -LiteralPath $enabled)){
     Write-PTState 'client-changed';return $false
   }
-  if(!(Test-PTIdle $process $window)){Write-PTState 'input-changed';return $false}
+  if(!(Test-PTIdle $process $window)){return $false}
   # One verified new main process only. Never kill a process tree or by name.
   $process.Kill()
   if(!$process.WaitForExit(5000)){Write-PTState 'still-running';return $false}
@@ -114,11 +119,13 @@ function Start-PTDesktop {
     Start-Process -FilePath $app.Exe -ArgumentList $ptFlags -WindowStyle Normal
   }
   $runtime=Get-PTRuntime $app
+  $noClientDeadline=[datetime]::UtcNow.AddSeconds(5)
   $deadline=[datetime]::UtcNow.AddSeconds(60)
   do{
     Start-Sleep -Milliseconds 750
     if(!(Test-Path -LiteralPath $enabled)){Write-PTState 'cancelled';return}
     $clients=@(Get-PTInstances $app)
+    if(!$clients.Count -and [datetime]::UtcNow -gt $noClientDeadline){Write-PTState 'early-exit';return}
     if($clients.Count -gt 1 -or $clients.Kind -contains 'plain'){Write-PTState 'client-changed';return}
     if($clients.Count -eq 1 -and $clients[0].Kind -eq 'enhanced'){$port=Get-PTPort $app $clients[0].Owner}
   }until($port -or [datetime]::UtcNow -gt $deadline)
