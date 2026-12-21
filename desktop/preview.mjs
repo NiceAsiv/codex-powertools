@@ -1,0 +1,44 @@
+import fs from 'node:fs'
+import {fileURLToPath} from 'node:url'
+process.chdir(fileURLToPath(new URL('.',import.meta.url)))
+const read=p=>fs.readFileSync(p,'utf8')
+const pkg='dist/'
+const fonts=JSON.parse(read('dist/fonts.json'))
+const icon=name=>JSON.parse(read('assets/icons.json'))[name]
+const html=`<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PowerTools · 嵌入预览</title><style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#151617;font:400 14px/20px "PowerTools Inter","PingFang SC","PowerTools Noto SC","Noto Sans SC",sans-serif;font-synthesis:none}
+header{display:flex;justify-content:space-between;padding:20px 24px;align-items:center}
+header span{border-radius:14px;background:#f3f4f6;padding:4px 10px;color:#606162;font-size:12px}
+main{width:min(880px,calc(100% - 32px));position:fixed;left:50%;bottom:24px;transform:translateX(-50%)}
+footer{padding:16px;border-radius:24px;border:1px solid #e1e3e7;background:white;box-shadow:0 2px 8px #1111}
+.tip{text-align:center;margin-bottom:10px;color:#606162;font-size:12px}body:has([data-powertools-inline]:hover) .tip{visibility:hidden}
+.placeholder{margin:0 4px 26px;color:#777b80}
+.controls,.flex,.tools,.model{display:flex;align-items:center}
+.tools,.model{gap:9px}.controls{justify-content:space-between;gap:4px}.flex{gap:10px}
+.tools>svg,.left{width:18px;height:18px}.model{font-weight:500;color:#343739}.model svg{width:13px;height:13px}
+.send{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#151617;color:white}
+.send svg{width:17px;height:17px}
+@media(max-width:440px){.tools>svg,.model span{display:none}.flex{gap:5px}.model{font-size:12px}.tip{font-size:11px}}
+</style><header><div data-sidebar-nav-list style="display:flex;align-items:center;gap:14px"><button data-sidebar-destination="builtin:skills" style="border:0;background:none;white-space:nowrap;color:#606162">插件</button></div><span>本地预览 · 示例数据</span></header>
+<main data-codex-composer-root data-composer-placement="thread" data-above-composer-conversation-id="019bfe00-0000-7000-8000-010000000001"><p class="tip">悬停查看上下文或速度，单击固定卡片</p>
+<footer><div class="placeholder">向 Codex 发送消息</div>
+<div class="controls" data-composer-footer-responsive><div class="flex"><div class="left">${icon('plus')}</div>
+<span><span class="model" data-composer-navigation-target="reasoning">GPT-5.4 <span>高</span> ${icon('caret-down')}</span></span>
+</div><div class="tools col-start-3">${icon('microphone')}<div class="send" data-composer-navigation-target="send">${icon('arrow-up')}</div></div>
+</div></footer></main>
+<script>
+const assets=${JSON.stringify(fonts)};
+const demo={id:document.querySelector('main').dataset.aboveComposerConversationId}
+const rates=[95.2,63,150,138,115,62,180,150,74,120,62,70,177,146.3]
+const hits=[93,90,95,93,92,89,93,94,94,91,96,93,93,94.9]
+const series=rates.map((speed,i)=>({speed,cache:hits[i],tokens:1020+i*50}))
+let stamp=1700000000000
+const sample={status:'ok',session_id:demo.id,events:rates.map((s,i)=>({t:new Date(stamp+=Math.round(1600000/s)).toISOString(),turn_id:'test',input_tokens:81605,cached_input_tokens:77443,output_tokens:1600,reasoning_output_tokens:820,total_tokens:83205,context_window:258400,turn_output_tokens:i*1600}))}
+const groups=[['消息',71600,[['用户消息',6300],['助手消息',21200],['工具返回',44100]]],['系统提示',3300,[['基础指令',2900],['运行环境',400]]],['系统工具',4110,[['工具说明',4110]]],['子智能体',1260],['技能',1720],['插件',1215]]
+const details={context:{total:83205,categories:groups.map(([label,tokens,list])=>({label,tokens,children:(list||[]).map(([label,tokens])=>({label,tokens}))}))},speed:{last:83205,series,model:'gpt-5.4',steps:42,turns:3,avg:141,peak:209.1,total:2613728,elapsed:779000,tools:168000,ttft:3400,output:29651,thought:11640,calls:19,compact:0,errors:0,retries:0}}
+const pt=(X_SCRIPT)(assets)
+const stats={...details.speed,window:258400,usage:sample.events.at(-1)}
+pt.receive(demo.id,'demo-v1',stats,details.context)
+</script></html>`
+fs.writeFileSync('Preview.html',html.replace('X_SCRIPT',()=>read(pkg+'renderer.js')))

@@ -1,4 +1,14 @@
-# Codex PowerTools
+# codex-powertools
+
+本 fork 的 [Windows 独立版 0.7.0](desktop/README.md) 将上下文占用和生成速度放在模型选择器旁，并在侧栏添加 **PowerTools**。面板提供用量概览、上下文明细、会话统计和显示设置。无需其他扩展宿主，使用本地 Node.js 和随包字体。
+
+![独立版用量概览，使用示例数据](desktop/overview.png)
+
+在仓库根目录运行 `npm ci`、`npm run build` 和 `npm run build:desktop`，使用 `desktop/dist/install.cmd` 安装。保存工作并完全退出普通 Codex 后，从桌面 **Codex PowerTools** 打开。增强启动使用本机回环调试端口，详见[实现与安全说明](desktop/README.md)。从普通图标启动仍为原版。
+
+当前独立版在 `desktop/` 下维护。下文为 [citizenll 上游](https://github.com/citizenll/codex-powertools) 的原始版本说明，下载链接、版本和功能属于上游。
+
+## 上游 Codex PowerTools
 
 [![CI](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml/badge.svg)](https://github.com/citizenll/codex-powertools/actions/workflows/release.yml) · [下载稳定版](https://github.com/citizenll/codex-powertools/releases/latest) · [更新日志](CHANGELOG.md) · [MIT](LICENSE)
 

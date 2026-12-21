@@ -2,6 +2,8 @@
   "name": "codex-powertools",
   "private": true,
   "scripts": {
+    "build:desktop": "node desktop/build.mjs",
+    "test:desktop": "node desktop/test-log.mjs && node desktop/preview.mjs && node desktop/test-ui.mjs",
     "start": "node main.mjs",
     "test": "node billing-test.mjs && node updates-test.mjs && node hot-test.mjs && node rollback-test.mjs && node widget-test.mjs && node profile-test.mjs && node context-test.mjs && node agents-test.mjs && node layout-test.mjs && node menu-test.mjs && node plans-test.mjs && node theme-test.mjs",
     "build": "node build.mjs",
@@ -18,7 +20,7 @@
   },
   "version": "0.6.1",
   "license": "MIT",
-  "repository": "github:citizenll/codex-powertools",
+  "repository": "github:NiceAsiv/codex-powertools",
   "engines": {
     "node": ">=22.14.0"
   },
