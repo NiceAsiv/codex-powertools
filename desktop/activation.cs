@@ -28,3 +28,35 @@ public static class StoreLaunch {
         }
     }
 }
+
+// Only the age of the last input is needed. No keyboard or mouse hooks.
+public static class LoginCheck {
+    [StructLayout(LayoutKind.Sequential)]
+    struct InputInfo { public uint size, tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo input);
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    delegate bool Callback(IntPtr window, IntPtr unused);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb, IntPtr data);
+
+    public static bool Untouched(int id, IntPtr allowed, long born) {
+        uint shellId;
+        if (GetWindowThreadProcessId(GetShellWindow(),out shellId)==0) return false;
+        using(var shell=System.Diagnostics.Process.GetProcessById((int)shellId)){
+            var since=(born-shell.StartTime.ToUniversalTime().Ticks)/TimeSpan.TicksPerMillisecond;
+            if(shell.ProcessName!="explorer" || since < 0 || since > 90000) return false;
+        }
+        if (!EnumWindows(delegate(IntPtr w,IntPtr unused) {
+            uint owner;
+            GetWindowThreadProcessId(w,out owner);
+            return owner!=id || !IsWindowVisible(w) || (w==allowed && IsWindowEnabled(w));
+        },IntPtr.Zero))return false;
+        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
+        if (!GetLastInputInfo(ref sample))return false;
+        long age=(DateTime.UtcNow.Ticks-born)/TimeSpan.TicksPerMillisecond;
+        uint idle=unchecked((uint)Environment.TickCount-sample.tick);
+        return age>=0 && idle<0x80000000 && idle>age+100;
+    }
+}

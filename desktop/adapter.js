@@ -79,7 +79,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   sync()
   queueHistory()
   return {
-    version:'0.10.0',uiRevision:6,receive,history:receiveHistory,pricing:receivePricing,
+    version:'0.10.1',uiRevision:6,receive,history:receiveHistory,pricing:receivePricing,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()

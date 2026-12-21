@@ -21,6 +21,8 @@ sealed class PowerTools : ApplicationContext {
     PanelUI.Flyout menu;
     bool reopen, paused;
     string FileIn(string file) { return Path.Combine(root, file); }
+    bool LoginEnabled { get {return File.Exists(FileIn("launch-at-login.enabled"));} }
+    bool ResolveLogin { get {return File.Exists(FileIn("login-conflict.enabled"));} }
     bool Active {get {return observed!=null && !observed.HasExited;}}
     bool Busy {get {return launcher!=null && !launcher.HasExited;}}
     void Status(string s) {
@@ -31,7 +33,7 @@ sealed class PowerTools : ApplicationContext {
         SyncPanel();
     }
     void SyncPanel() {
-        if(menu!=null)menu.Refresh(state,reopen,Active||Busy,state=="PowerTools 已加载",Busy,!paused);
+        if(menu!=null)menu.Refresh(state,reopen,Active||Busy,state=="PowerTools 已加载",Busy,!paused,LoginEnabled,ResolveLogin);
     }
     void ShowPanel() {
         try {
@@ -47,6 +49,18 @@ sealed class PowerTools : ApplicationContext {
         try {
             switch(action) {
             case "exit": ExitThread();return;
+            case "login":
+                string flag=FileIn("launch-at-login.enabled");
+                if(LoginEnabled){
+                    File.Delete(flag);
+                    File.Delete(FileIn("login-conflict.enabled"));
+                }else File.WriteAllText(flag,"1");
+                break;
+            case "conflict":
+                if(!LoginEnabled || paused)break;
+                string conflict=FileIn("login-conflict.enabled");
+                if(ResolveLogin)File.Delete(conflict);else File.WriteAllText(conflict,"1");
+                break;
             case "folder": Process.Start("explorer.exe","\""+root.TrimEnd('\\')+"\"");return;
             case "auto":
                 paused=!paused;
@@ -94,6 +108,11 @@ sealed class PowerTools : ApplicationContext {
         Status("等待新窗口");
         icon.Visible = true;
         int id;
+        // Only the per-user Windows Startup shortcut supplies --login.
+        // Never schedule a login launch in Tick, including after Ctrl+Q.
+        if (args.Length==1 && args[0]=="--login" && !paused && LoginEnabled) {
+            using(var self=Process.GetCurrentProcess())Launch("-LoginOwner "+self.Id);
+        }
         if (args.Length==2 && args[0]=="--resume" && int.TryParse(args[1],out id) && id>0 && !paused) {
             try {
                 var p=Process.GetProcessById(id);
@@ -157,6 +176,7 @@ sealed class PowerTools : ApplicationContext {
                     }
                 }
                 if (result == "connected" || result == "waiting-for-sidebar") Status("等待 Codex 侧栏");
+                if (result == "login-wait") Status("正在处理登录启动冲突");
                 if (result == "composer-ready") Status("输入框已连接");
                 if (result == "sidebar-ready") Status("PowerTools 已加载");
                 return;
@@ -212,10 +232,10 @@ sealed class PowerTools : ApplicationContext {
             foreach(bool dark in new bool[]{false,true}){
                 var commands=new System.Collections.Generic.List<string>();
                 var preview=new PanelUI.Flyout(delegate(string action){commands.Add(action);},dark);
-                preview.Refresh(dark?"PowerTools 已加载":"等待 Codex 退出",!dark,true,dark,dark,true);
+                preview.Refresh(dark?"PowerTools 已加载":"等待 Codex 退出",!dark,true,dark,dark,true,dark,dark);
                 preview.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-dark.png":"tray-light.png"));
                 preview.CheckMenu();
-                if(string.Join(",",commands)!=(dark?"auto,arm,show":"auto,cancel"))throw new InvalidOperationException();
+                if(string.Join(",",commands)!=(dark?"auto,login,conflict,arm,show":"auto,login,cancel"))throw new InvalidOperationException("Unexpected tray commands: "+string.Join(",",commands));
                 preview.Close();
             }
             }catch(Exception failure){

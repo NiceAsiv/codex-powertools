@@ -23,9 +23,9 @@ namespace PanelUI {
         readonly Border card=new Border();
         readonly TextBlock status, explanation;
         readonly System.Windows.Shapes.Ellipse dot;
-        readonly Button main, auto, arm;
+        readonly Button main, auto, arm, login, conflict;
         readonly TextBlock label;
-        readonly Grid automatic;
+        readonly Grid automatic, atLogin, takeover;
         bool enabled;
         string primaryAction;
         static Brush ColorOf(string hex) {
@@ -81,7 +81,7 @@ namespace PanelUI {
             b.LostKeyboardFocus+=delegate{b.Background=b.IsMouseOver?hover:Brushes.Transparent;};
             b.Click+=delegate {
                 var command=id=="main"?primaryAction:id;
-                if(command!="auto")Hide();
+                if(command!="auto" && command!="login" && command!="conflict")Hide();
                 run(command);
             };
             items.Children.Add(b);
@@ -111,7 +111,7 @@ namespace PanelUI {
             badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
             Add(header,badge,10);
             Add(header,Text("PowerTools",15,600,fg),46);
-            Add(header,Text("v0.10.0",12,400,sub),11,true);items.Children.Add(header);
+            Add(header,Text("v0.10.1",12,400,sub),11,true);items.Children.Add(header);
             card.Background=tint;card.CornerRadius=new CornerRadius(13);
             card.Margin=new Thickness(4,0,4,6);card.Padding=new Thickness(14,12,14,12);
             var content=new StackPanel();var headline=new Grid{Height=21};
@@ -125,6 +125,12 @@ namespace PanelUI {
             Rule();TextBlock unused;
             automatic=Toggle();
             auto=Row("lightning","自动连接已有窗口","auto",out unused,automatic);
+            atLogin=Toggle();
+            login=Row("desktop","登录时启动 ChatGPT","login",out unused,atLogin);
+            login.ToolTip="登录 Windows 时启动一次商店版。完全退出后不会自行重开。暂停自动连接时不启动。";
+            takeover=Toggle();
+            conflict=Row("shield-check","登录冲突时允许强退","conflict",out unused,takeover);
+            conflict.ToolTip="仅登录时处理刚启动的普通实例。等待 15 秒后，仍无新输入且窗口不可见时才结束一次。未保存的内容可能丢失。";
             arm=Row("arrow-clockwise","下次退出后重开一次","arm",out unused);
             Rule();
             Row("folder-open","打开安装目录","folder",out unused);
@@ -137,16 +143,17 @@ namespace PanelUI {
                 }
             };
         }
-        public void Refresh(string state,bool waiting,bool hasApp,bool attached,bool busy,bool watch) {
+        public void Refresh(string state,bool waiting,bool hasApp,bool attached,bool busy,bool watch,bool launchAtLogin,bool resolveLogin) {
             enabled=watch;
             string detail;string title=state;
             if(waiting){title="等待你手动退出";detail="按 Ctrl+Q 完全退出后，商店版会重开一次。";}
-            else if(attached){title="已连接 Codex";detail="侧栏已就绪，可以查看当前对话用量。";}
+            else if(attached){title="已连接 Codex";detail=launchAtLogin&&enabled?"关窗后可从原图标返回。Ctrl+Q 完全退出。":"侧栏已就绪，可以查看当前对话用量。";}
             else if(!enabled){title="已暂停自动连接";detail="当前窗口不受影响。";}
             else if(state=="输入框已连接"){detail="展开 Codex 左侧导航，查看 PowerTools 入口。";}
+            else if(state=="正在处理登录启动冲突"){detail="正在等待普通实例退出。关闭下方的强退开关可取消兜底。";}
             else if(busy){detail="正在连接本机客户端，请稍候。";}
             else if(hasApp){detail="可选择下方操作，再按 Ctrl+Q 手动退出。";}
-            else{title="等待启动";detail="从这里启动已安装的商店版并加载侧栏。";}
+            else{title="等待启动";detail=launchAtLogin?"下次登录 Windows 时启动一次。也可在这里手动打开。":"从这里启动已安装的商店版并加载侧栏。";}
             status.Text=title;explanation.Text=detail;
             dot.Fill=attached?green:waiting||busy?blue:hasApp&&enabled?ColorOf(dark?"ECB86F":"AF711B"):sub;
             primaryAction=waiting?"cancel":attached?"show":hasApp?"arm":"open";
@@ -159,6 +166,15 @@ namespace PanelUI {
             main.IsEnabled=(!busy && (!hasApp || enabled))||attached||waiting;main.Opacity=main.IsEnabled?1:.48;
             AutomationProperties.SetName(main,label.Text);
             SetToggle(automatic,enabled);
+            SetToggle(atLogin,launchAtLogin);
+            login.IsEnabled=enabled;
+            login.Opacity=enabled?1:.48;
+            AutomationProperties.SetName(login,"登录时启动 ChatGPT，"+(launchAtLogin?"开":"关"));
+            conflict.Visibility=launchAtLogin?Visibility.Visible:Visibility.Collapsed;
+            conflict.IsEnabled=enabled;
+            conflict.Opacity=enabled?1:.48;
+            SetToggle(takeover,resolveLogin);
+            AutomationProperties.SetName(conflict,"登录冲突时允许强退，"+(resolveLogin?"开":"关"));
             arm.Visibility=attached && enabled && !waiting ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetName(auto,"自动连接，"+(enabled?"开":"关"));
         }
@@ -183,7 +199,7 @@ namespace PanelUI {
         bool keyboard;
         public void CheckMenu(){
             Pop(true);
-            foreach(var b in new[]{auto,arm,main})if(b.Visibility==Visibility.Visible)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            foreach(var b in new[]{auto,login,conflict,arm,main})if(b.Visibility==Visibility.Visible)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Hide();
         }
         public void Snapshot(string file) {

@@ -1,4 +1,5 @@
 import {chromium} from 'playwright-core'
+import {runInNewContext} from 'node:vm'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
@@ -269,5 +270,26 @@ try {
  assert.equal(await entry.count(),0)
  assert.equal(await c.count(),0)
  assert.deepEqual(errors,[])
+ // Keep one host-side refresh function alive across multiple real, offline
+ // renderer lifetimes. Use the demo DOM without its normal auto-mount script.
+ const worker=fs.readFileSync('dist/main.mjs','utf8')
+ const refresh=runInNewContext(worker.slice(worker.indexOf('async function refresh('),worker.indexOf('async function tick('))+'\nrefresh',{
+   source:fs.readFileSync('dist/renderer.js','utf8'), fonts:fs.readFileSync('dist/fonts.json','utf8'),
+   smoke:false,reportMount:()=>{},deliver:()=>{},locate:()=>null
+ })
+ const html=fs.readFileSync('Preview.html','utf8').split('<script>')[0]
+ for(let i=0;i<3;i++){
+   const view=await browser.newPage({offline:true})
+   await view.setContent(html)
+   const run=expression=>view.evaluate(expression)
+   await refresh(run)
+   await view.evaluate(()=>globalThis.firstView=globalThis.__codexPowerTools)
+   await refresh(run)
+   assert.ok(await view.evaluate(()=>globalThis.firstView===globalThis.__codexPowerTools))
+   assert.equal(await view.locator('[data-powertools-entry]').count(),1)
+   assert.equal(await view.locator('[data-powertools-slot]').count(),1)
+   await view.close()
+ }
+ console.log('OK: 3 offline window lifetimes, one sidebar entry and composer per window')
  console.log('OK: inline dashboard, sidebar bounds, light/dark, chart, pin, close, switch, remote, 5 widths, no network, cleanup')
 }finally{await browser.close()}

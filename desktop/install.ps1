@@ -1,5 +1,7 @@
 # Installer for the standalone desktop variant, based on the upstream installer.
-param([switch]$EnableTray)
+param([switch]$EnableTray,[switch]$LaunchAtLogin,[switch]$ResolveLoginConflict)
+if($ResolveLoginConflict){$LaunchAtLogin=$true}
+if($LaunchAtLogin){$EnableTray=$true}
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\native-common.ps1"
 $app=Get-PTApp
@@ -50,10 +52,18 @@ if($EnableTray){
   Set-Content -LiteralPath "$ptRoot\app.name" -Value $app.Name -Encoding ASCII
   $shortcut.TargetPath=$tray
   $shortcut.Description=$trayDescription
-  $shortcut.Arguments=''
+  # Only the login shortcut carries this argument. Installation, upgrades
+  # and manual tray restarts must never open a new client.
+  $shortcut.Arguments='--login'
   $shortcut.WorkingDirectory=$ptRoot
   $shortcut.IconLocation="$tray,0"
   $shortcut.Save()
+  if($LaunchAtLogin){
+    Set-Content -LiteralPath "$ptRoot\launch-at-login.enabled" -Value 1 -Encoding ASCII
+  }
+  if($ResolveLoginConflict){
+    Set-Content -LiteralPath "$ptRoot\login-conflict.enabled" -Value 1 -Encoding ASCII
+  }
   if(Test-Path -LiteralPath $ptLink){
     $oldLink=(New-Object -ComObject WScript.Shell).CreateShortcut($ptLink)
     if($oldLink.Description -eq $ptDescription -and $oldLink.TargetPath -eq (Get-PTPowerShell) -and

@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>模型名旁边看上下文和速度，侧栏里查用量、额度和请求明细。</p>
-  <p>v0.10.0 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.10.1 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
@@ -55,15 +55,17 @@ npm run build:desktop
 cd desktop\dist
 ```
 
-如果希望 PowerTools 随 Windows 登录启动，在安装目录执行以下命令。
+想从任务栏打开原来的 ChatGPT，登录 Windows 时让助手启动一次商店版即可。安装目录里执行以下命令。
 
 ```powershell
-powershell.exe -NoProfile -File .\install.ps1 -EnableTray
+powershell.exe -NoProfile -File .\install.ps1 -EnableTray -LaunchAtLogin
 ```
 
-保留 Windows 自带的白色 ChatGPT 商店入口。已连接的窗口升级后会自动接回，不用退出。
+**平时关窗**　点右上角的 ×，再从任务栏的白色 ChatGPT 图标返回。只要进程还在，PowerTools 就会接回侧栏。升级也不用退出。
 
-从原图标打开的普通窗口没有调试参数。要加载侧栏，请点托盘里的绿色滑杆，选「下次退出后重开一次」。保存工作，按 **Ctrl+Q** 完全退出，助手会请 Windows 打开同一个商店应用。可随时取消这次重开。没有预约时，退出后不会自动重开。
+**完全退出**　按 Ctrl+Q 后进程结束。要在本次登录期间重新加载，在托盘里点「打开 Codex」。从原图标冷启动没有调试参数，可选「下次退出后重开一次」，再手动退出。
+
+**两个登录项同时启动**　默认保留先打开的普通窗口。托盘里另有「登录冲突时允许强退」，仅用于登录时刚启动的单个普通实例，超时结束进程可能丢失未保存内容。[查看触发条件](desktop/README.md#登录时启动)
 
 <p><img src="desktop/tray-light.png" width="300" alt="等待主动退出的托盘面板">　<img src="desktop/tray-dark.png" width="300" alt="已连接时的托盘面板"></p>
 
