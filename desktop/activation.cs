@@ -48,10 +48,13 @@ public static class LoginCheck {
             return owner!=id || !IsWindowVisible(w) || (w==allowed && IsWindowEnabled(w));
         },IntPtr.Zero);
     }
-    public static bool SameInput(int id, IntPtr allowed, uint tick) {
-        if(tick==0 || !NoExtraWindows(id,allowed)) return false;
+    public static string BlockReason(int id, IntPtr allowed, uint tick) {
         var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        return GetLastInputInfo(ref sample) && sample.tick==tick;
+        if(tick==0 || !GetLastInputInfo(ref sample))return "input-unavailable";
+        if(sample.tick!=tick)return "new-input";
+        if(!NoExtraWindows(id,allowed))return allowed==IntPtr.Zero?"still-visible":"extra-window";
+        if(!GetLastInputInfo(ref sample) || sample.tick!=tick)return "new-input";
+        return "";
     }
     public static bool Untouched(int id, IntPtr allowed, long born) {
         uint shellId;

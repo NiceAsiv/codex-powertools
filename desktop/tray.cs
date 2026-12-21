@@ -9,22 +9,26 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-// Only classify a process that appeared after monitoring began. The click
-// opening the app usually lands just BEFORE process creation. Reject input
-// after that instant too, not just events after our first timer observation.
+// Start the input guard when we first see a visible window, not at process
+// creation. The Store can spend several seconds starting before showing UI.
 static class ColdStart {
     [StructLayout(LayoutKind.Sequential)]
     struct InputInfo { public uint size, tick; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo info);
-    public static bool Eligible(DateTime born, DateTime after, DateTime now, uint idle) {
-        var age=(now-born).TotalMilliseconds;
-        return born>after && age>=0 && age<=12000 && idle<0x80000000 && idle+16>=age;
-    }
-    public static uint Capture(DateTime born, DateTime after) {
+    public static uint Capture() {
         var info=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        if(!GetLastInputInfo(ref info))return 0;
-        uint idle=unchecked((uint)Environment.TickCount-info.tick);
-        return Eligible(born,after,DateTime.UtcNow,idle)?info.tick:0;
+        return GetLastInputInfo(ref info)?info.tick:0;
+    }
+    public static string Flags(int owner,DateTime born,DateTime after,DateTime now,
+        bool discovered,bool enabled,int tray,uint input) {
+        var age=(now-born).TotalSeconds;
+        string reason=!discovered?"resume":!enabled?"disabled":born<=after?"existing":
+            age<0||age>30?"age-limit":input==0?"input-unavailable":"fresh";
+        string flags=String.Format(CultureInfo.InvariantCulture,
+            "-ResumeOwner {0} -Born {1} -Probe {2}",owner,born.Ticks,reason);
+        if(reason=="fresh")flags+=String.Format(CultureInfo.InvariantCulture,
+            " -WatchOwner {0} -InputTick {1}",tray,input);
+        return flags;
     }
 }
 
@@ -118,8 +122,14 @@ sealed class PowerTools : ApplicationContext {
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd,int mode);
+    // The Store manifest can switch between these names across updates.
+    // IsCodex and the launcher's live manifest check still pin the package.
+    System.Collections.Generic.IEnumerable<Process> Candidates() {
+        foreach(var n in new[]{name,name=="ChatGPT"?"Codex":"ChatGPT"})
+            foreach(var p in Process.GetProcessesByName(n))yield return p;
+    }
     void ShowCodex() {
-        foreach (var p in Process.GetProcessesByName(name)) using(p) {
+        foreach (var p in Candidates()) using(p) {
             if (p.MainWindowHandle==IntPtr.Zero || !IsCodex(p)) continue;
             if(IsIconic(p.MainWindowHandle))ShowWindowAsync(p.MainWindowHandle,9);
             SetForegroundWindow(p.MainWindowHandle);return;
@@ -160,21 +170,19 @@ sealed class PowerTools : ApplicationContext {
         timer.Start();
     }
     void ResumeExisting(Process p,bool discovered=false) {
+        var input=discovered?ColdStart.Capture():0;
         var born=p.StartTime.ToUniversalTime();
-        uint input=discovered && WatchNew ? ColdStart.Capture(born,watchAfter) : 0;
-        string flags="-ResumeOwner "+p.Id+" -Born "+born.Ticks.ToString(CultureInfo.InvariantCulture);
-        if(input!=0)using(var self=Process.GetCurrentProcess()){
-            flags+=" -WatchOwner "+self.Id+" -InputTick "+input.ToString(CultureInfo.InvariantCulture);
+        using(var self=Process.GetCurrentProcess()){
+            Launch(ColdStart.Flags(p.Id,born,watchAfter,DateTime.UtcNow,discovered,WatchNew,self.Id,input));
         }
         observed=p;
-        Launch(flags);
     }
     void CancelWait() {
         reopen = false;
         Status(paused ? "已暂停" : Busy ? "正在连接" : "已保留原版窗口");
     }
     bool IsCodex(Process p) {
-        if (p.HasExited || p.ProcessName != name) return false;
+        if (p.HasExited || (p.ProcessName!="ChatGPT" && p.ProcessName!="Codex")) return false;
         var path = p.MainModule.FileName;
         var folder = Path.GetDirectoryName(path);
         if (folder == null || !Path.GetFileName(folder).Equals("app",StringComparison.OrdinalIgnoreCase)) return false;
@@ -251,7 +259,7 @@ sealed class PowerTools : ApplicationContext {
             if(state=="PowerTools 已加载" || state=="等待 Codex 侧栏")Status("等待新窗口");
         }
         if (paused) return;
-        foreach (var p in Process.GetProcessesByName(name)) {
+        foreach (var p in Candidates()) {
             try {
                 if (observed != null || p.MainWindowHandle == IntPtr.Zero || !IsCodex(p)) continue;
                 ResumeExisting(p,true);
@@ -277,11 +285,14 @@ sealed class PowerTools : ApplicationContext {
         if(args.Length==1 && args[0]=="--preview"){
             try{
             var now=DateTime.UtcNow;
-            var born=now.AddSeconds(-1);
+            var born=now.AddMilliseconds(-5624);
             var after=now.AddHours(-1);
-            if(!ColdStart.Eligible(born,after,now,1000) || ColdStart.Eligible(born,after,now,500) ||
-               ColdStart.Eligible(born,now,now,1200) || ColdStart.Eligible(born,after,now.AddSeconds(12),15000) ||
-               ColdStart.Eligible(born,after,now,uint.MaxValue))
+            if(!ColdStart.Flags(42,born,after,now,true,true,7,1000).EndsWith("-WatchOwner 7 -InputTick 1000") ||
+               !ColdStart.Flags(42,born,after,now,true,true,7,0).EndsWith("input-unavailable") ||
+               !ColdStart.Flags(42,born,now,now,true,true,7,1000).EndsWith("existing") ||
+               !ColdStart.Flags(42,born,after,now.AddSeconds(30),true,true,7,1000).EndsWith("age-limit") ||
+               !ColdStart.Flags(42,born,after,now,false,true,7,1000).EndsWith("resume") ||
+               !ColdStart.Flags(42,born,after,now,true,false,7,1000).EndsWith("disabled"))
                 throw new InvalidOperationException("Unexpected cold start decision");
             foreach(bool dark in new bool[]{false,true}){
                 var commands=new System.Collections.Generic.List<string>();

@@ -16,8 +16,16 @@ try {
   $pauseFlag=$missing
   $conflictFlag=$missing
   $script:opens=0
+  $script:decisions=@()
+  function Write-PTTrace($message){$script:decisions+=$message}
+  function Start-Sleep($Milliseconds){}
   function Write-PTState($value){$script:result=$value}
-  function Get-PTApp {return $app}
+  function Get-PTApp {
+    if($staleManifest -and ++$script:manifestReads -eq 1){
+      return [pscustomobject]@{Exe='C:\Old\Codex.exe';AppId=$app.AppId}
+    }
+    return $app
+  }
   function Get-PTInstances {
     if($race -and ++$script:lookups -eq 2){return $plain}
     return $list
@@ -28,7 +36,7 @@ try {
     return $client
   }
   function Invoke-PTStoreActivation {$script:opens++;return $null}
-  function Get-PTRuntime {throw 'Unexpected attach'}
+  function Get-PTRuntime {if($missingRuntime){throw 'Missing runtime'};return 'Must-Not-Run'}
   function Assert-State($want,$n=0){
     $script:result=''
     Start-PTDesktop
@@ -73,6 +81,7 @@ try {
     $expected=if($WatchOwner){7500}else{15000}
     if($ms -ne $expected){throw 'Missing grace period'}
     switch($outcome){
+      'splash' {$script:list=@();return $true}
       'quit' {$script:list=@();return $true}
       'user' {$script:active=$true}
       'replacement' {$script:list=@($enhanced)}
@@ -84,6 +93,10 @@ try {
     return $false
   }
   function Test-PTNoActivity($id,$allowed,$born){
+    if($outcome -eq 'splash'){
+      if($InputTick -ne 785){throw 'Input baseline moved'}
+      if(++$script:windowChecks -eq 1){return (Deny-PTCandidate 'extra-window')}
+    }
     return (!$active -and !($allowed -eq [IntPtr]::Zero -and $outcome -eq 'visible'))
   }
   $script:requested=0; $script:forced=0
@@ -121,6 +134,8 @@ try {
   $InputTick=0; Assert-State 'cancelled'; $InputTick=785
   $script:watchFlag=$missing; Assert-State 'cancelled'; $script:watchFlag=$enabled
   $script:active=$true; Assert-State 'not-enhanced'; $script:active=$false
+  $missingRuntime=$true; Assert-State 'not-enhanced'; $missingRuntime=$false
+  if($decisions -notcontains 'blocked=runtime-unavailable'){throw 'Expected preflight check'}
   $client.Responding=$false; Assert-State 'not-enhanced'; $client.Responding=$true
   $client.MainWindowHandle=[IntPtr]::Zero; Assert-State 'not-enhanced'; $client.MainWindowHandle=[IntPtr]10
   $client.StartTime=$coldBorn.AddSeconds(-60); $Born=$client.StartTime.Ticks; Assert-State 'not-enhanced'
@@ -158,10 +173,12 @@ try {
     if($LiteralPath -ne "$here\dist\attached.pid"){throw 'Unexpected file write'}
     $script:attachedId=$Value
   }
-  function Start-Sleep($Milliseconds){}
   $script:attached=0; $wantedId=271
+  $script:manifestReads=0; $staleManifest=$true
   $script:list=@($plain); $outcome='quit'
   Assert-State 'idle' 3
+  if($decisions -notcontains 'wait=store-manifest'){throw 'Did not retry the stale Store manifest'}
+  $staleManifest=$false
   if($attachedId -ne 271 -or $attached -ne 1 -or $forced -ne 1){throw 'Did not attach to relaunched client'}
   $script:list=@($plain); $outcome='timeout'
   Assert-State 'idle' 4
@@ -169,6 +186,10 @@ try {
   $script:list=@($enhanced); $wantedId=170
   Assert-State 'idle' 4
   if($attachedId -ne 170 -or $attached -ne 3 -or $requested -ne 12 -or $forced -ne 2){throw 'Already enhanced client relaunched'}
+  $script:list=@($plain); $wantedId=271; $script:windowChecks=0; $outcome='splash'
+  Assert-State 'idle' 5
+  if($windowChecks -ne 4 -or $attached -ne 4 -or $requested -ne 13 -or $forced -ne 2){throw 'Wrong transient window decision'}
+  Write-Output 'OK: stale Store manifest, runtime preflight, transient extra window, two clean checks before close'
   $WatchOwner=0; $ResumeOwner=0; $InputTick=0
   Write-Output 'OK: taskbar detection, exit stays closed, stale PID, input, extra window, manual exit, normal and guarded fallback'
   $source=(Get-Content -Raw "$here\dist\tray.cs")+(Get-Content -Raw "$here\dist\start.ps1")
