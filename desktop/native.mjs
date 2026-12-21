@@ -1,6 +1,8 @@
 // Standalone variant of lib/runtime.mjs. Use the upstream launcher-verified
 // loopback port, and only the Codex desktop renderer. No HTTP listener here.
 import fs from 'node:fs'
+import {fileURLToPath} from 'node:url'
+import {fetchRates} from './backend/pricing.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 import createBackend,{locate,stats} from './backend/main.mjs'
 import {desktopPages} from './backend/targets.mjs'
@@ -15,22 +17,22 @@ if(smoke && (!process.argv.includes('--once') ||
   throw Error('Run the UI smoke test with a disposable profile only')
 }
 const backend=createBackend()
-const history=createHistory()
-let task
-async function sendHistory(run,page){
-  const id=page?.report
-  if(!Number.isSafeInteger(id)||!id){
-    if(task?.done)task=null
+const managed=process.argv.includes('--managed')
+const history=createHistory(managed?fileURLToPath(new URL('./cache/',import.meta.url)):null)
+const jobs=new Map()
+let wake=false
+async function deliver(run,name,id,load){
+  const job=jobs.get(name)
+  if(job&&!job.done)return
+  if(!Number.isSafeInteger(id)||id<1){jobs.delete(name);return}
+  if(job?.id!==id){
+    const next={id}
+    jobs.set(name,next)
+    next.ready=load().catch(()=>null).then(result=>{next.result=result;next.done=true;wake=true})
     return
   }
-  if(task&&!task.done)return
-  if(task?.id!==id){
-    const job=task={id}
-    history(page.id).then(result=>{job.result=result;job.done=true},()=>{job.result=null;job.done=true})
-    return
-  }
-  await run(`globalThis.__codexPowerTools.history(${id},${JSON.stringify(task.result)})`)
-  task=null
+  await run(`globalThis.__codexPowerTools.${name}(${id},${JSON.stringify(job.result)})`)
+  jobs.delete(name)
 }
 let lastId,lastRevision,lastStats,confirmed=false
 let prevStatus=''
@@ -41,7 +43,7 @@ function reportMount(page){
   try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
 }
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.version==="0.9.0" && globalThis.__codexPowerTools.uiRevision===4 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.9.1" && globalThis.__codexPowerTools.uiRevision===5 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
@@ -65,13 +67,14 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.9.0' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.9.1' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
   reportMount(page)
   if(page.hidden)return
-  await sendHistory(run,page)
+  await deliver(run,'history',page.report,()=>history(page.id,page.known))
+  await deliver(run,'pricing',page.price,()=>fetchRates())
   if(!page?.id||page.paused)return
   const id=page.id,file=locate(id)
   if(!file){
@@ -112,7 +115,6 @@ async function tick(){
   }finally{clearTimeout(timer);ws.close()}
 }
 let failures=0
-const managed=process.argv.includes('--managed')
 const generation=managed?read('launcher.enabled'):null
 do {
   if(managed){
@@ -124,6 +126,10 @@ do {
     console.error('PowerTools: retrying local desktop connection.')
   }
   if(process.argv.includes('--once')||confirmed)break
-  await delay(1400)
+  // Wake immediately when a background result arrives, without changing idle polling.
+  if(wake&&!failures){wake=false;continue}
+  const pending=Array.from(jobs.values()).filter(job=>!job.done).map(job=>job.ready)
+  if(failures||!pending.length)await delay(1400)
+  else {await Promise.race([delay(1400),...pending]);wake=false}
 }while(true)
 process.exit(process.argv.includes('--check-renderer')&&!confirmed?1:0)

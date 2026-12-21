@@ -1,12 +1,6 @@
 const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:'额度',prices:'价格',settings:'设置'}
   const colors=['#4988de','#dda137','#37a681','#956ed1','#d57979','#60aaba','#747f99']
   const metrics={total:'Token',count:'请求',cost:'费用'}
-  const rateKey='codex-powertools.prices.v1'
-  const priceKeys=['input','output','cached','written']
-  const prices=new Map()
-  for(const [m,p] of Object.entries(stored(rateKey)??{})){
-    if(Array.isArray(p)&&p.length===4&&p.every(x=>x===null||num(x)&&x<=1e7))prices.set(m,p)
-  }
   const pad=n=>String(n).padStart(2,'0')
   const localDay=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')
   function stamp(t,full=false){
@@ -56,13 +50,6 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     const dates=range==='custom'?`<input aria-label="起始日期" data-filter="from" type="date" value="${from}"><span>至</span><input aria-label="结束日期" data-filter="until" type="date" value="${until}">`:''
     const text=!(b>=a)?'请选择有效日期':stamp(a)+' – '+(range==='yesterday'||range==='custom'?stamp(b):'现在')
     return `<div class="actions period"><select aria-label="时间范围" data-filter="range">${choice(choices,range)}</select>${dates}<small>${text}${range==='cycle'?' · '+stamp(weekly().reset)+' 重置':''}</small></div>`
-  }
-  function charge(r){
-    const rate=prices.get(r.model)
-    if(!rate||r.kind||!num(r.cached)||r.input<r.cached+(r.written??0))return null
-    const counts=[r.input-r.cached-(r.written??0),r.output,r.cached,r.written??0]
-    if(counts.some((n,i)=>n>0&&rate[i]===null))return null
-    return counts.reduce((v,n,i)=>v+n*(rate[i]??0),0)/1e6
   }
   function filterRows(){
     const [a,b]=bounds()
@@ -200,45 +187,56 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
         ${s?`<div class="quota-meta">${ico('stack')}同期本机用量 ${amount(s.total)} Token　${money(s.cost)}</div>`:''}`,`<span class="sub">剩余</span>`,'budget')
       }).join('')}</div><small class="note">只列出 Codex 上报的窗口。同期用量按本机日志汇总，可能包含其他账号。过期快照不推算新余额。</small>`
   }
-  function pricePage(){
-    const models=[...new Set([...report.rows.map(r=>r.model),...prices.keys()])].sort()
-    if(!models.length)return empty('暂无模型记录')
-    return line('每百万 Token 单价','<small>USD · 仅保存在本机</small>')+
-      `<form data-prices>${table(['模型','输入','输出','缓存读取','缓存写入'],models.map((m,i)=>`<tr><td>${esc(m)}</td>${priceKeys.map((k,j)=>`<td><input type="number" aria-label="${esc(m)} ${k}" min="0" max="10000000" step="any" data-rate="${esc(m)}" data-column="${j}" value="${prices.get(m)?.[j]??''}" placeholder="—"></td>`).join('')}</tr>`).join(''),'rates')}
-      <div class="line filters"><small>留空表示未定价，免费项填 0。保存后按当前单价重新估算历史用量。</small><button class="primary" type="submit">保存单价</button></div></form>
-      <small class="note">缓存读取和写入从输入中扣除后分别计价。缺少所需单价的请求不参与费用合计。估算不含订阅、阶梯价格或折扣。</small>`
-  }
-  function savePrices(form){
-    const next=new Map()
-    for(const el of form.querySelectorAll('[data-rate]')){
-      const m=el.dataset.rate
-      if(!el.value)continue
-      if(!next.has(m))next.set(m,[null,null,null,null])
-      next.get(m)[+el.dataset.column]=el.valueAsNumber
-    }
-    try{localStorage.setItem(rateKey,JSON.stringify(Object.fromEntries(next)))}catch{return notice('未能保存单价')}
-    prices.clear()
-    next.forEach((v,k)=>prices.set(k,v))
-    for(const r of report.rows)r.cost=charge(r)
-    notice('单价已保存')
+  let requestSeq=Date.now(),reportOwner,queuedPaint=false
+  function changeHistoryScope(){
+    reportId=0
+    if(!report)return
+    // Never relabel the last conversation's quota or totals as the new one.
+    report.sessions.forEach(s=>s.current=false)
+    if(report.currentQuota)report.quota=null
+    report.currentQuota=false
+    report.version=null
   }
   function queueHistory(){
     if(!prefs.enabled||reportId)return
     failed=false
-    reportId=Date.now()
-    modal?.querySelector('[data-refresh]')?.setAttribute('aria-busy','true')
+    reportOwner=selected
+    reportId=++requestSeq
+    if(!report)modal?.querySelector('[data-refresh]')?.setAttribute('aria-busy','true')
+  }
+  function repaintWhenIdle(){
+    if(!modal?.open||tab==='settings'||editing)return
+    if(picker||modal.getRootNode().activeElement?.matches('input[type=date]')){
+      queuedPaint=true
+      return
+    }
+    paint()
   }
   function receiveHistory(id,payload){
-    if(id!==reportId||!modal?.open||!prefs.enabled||!id)return
+    if(!id||id!==reportId||reportOwner!==selected||!prefs.enabled)return
     reportId=0
-    modal.querySelector('[data-refresh]')?.removeAttribute('aria-busy')
-    failed=!payload
-    if(payload){
-      report=payload
-      for(const row of report.rows)row.cost=charge(row)
+    modal?.querySelector('[data-refresh]')?.removeAttribute('aria-busy')
+    if(!payload){
+      failed=true
+      if(modal?.open&&!report)repaintWhenIdle()
+      notice(report?'更新失败，继续显示上次统计':'读取失败，请刷新重试')
+      return
     }
-    if(tab!=='settings'&&(tab!=='prices'||!modal.querySelector('form')))paint()
-    if(failed)notice('读取失败，请刷新重试')
+    if(payload.unchanged&&report?.version===payload.version){
+      report.at=payload.at
+      const refresh=modal?.querySelector('[data-refresh]')
+      if(refresh)refresh.title='刷新用量 · '+stamp(report.at,true)
+      return
+    }
+    if(payload.unchanged||payload.base&&(report?.version!==payload.base||payload.keep>report.rows.length)){
+      if(report)report.version=null
+      queueHistory()
+      return
+    }
+    for(const row of payload.rows)row.cost=charge(row)
+    if(payload.base)payload.rows=payload.rows.concat(report.rows.slice(-payload.keep))
+    report=payload
+    repaintWhenIdle()
   }
   function renderCurrent(){
     const target=modal?.querySelector('[data-current]')
@@ -252,6 +250,8 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
   }
   function paint(reset=false){
     if(!modal?.open)return
+    queuedPaint=false
+    closePicker()
     const target=modal.querySelector('article')
     const scroll=reset?0:target.scrollTop
     const active=modal.getRootNode().activeElement
@@ -272,6 +272,7 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
       html=(note?`<small class="bad">${note}</small>`:'')+({overview,events:eventsPage,errors:eventsPage,quota:quotaPage,prices:pricePage})[tab]()
     }
     target.innerHTML=`<div class="content">${html}</div>`
+    enhanceMenus(target)
     renderCurrent()
     if(find){
       const field=target.querySelector('[data-find]')

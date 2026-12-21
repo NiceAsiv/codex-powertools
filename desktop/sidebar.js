@@ -10,6 +10,7 @@
     try{await navigator.clipboard.writeText(text);feedback('已复制')}catch{feedback('剪贴板不可用')}
   }
   function navigate(next){
+    editing=false
     clearTimeout(noticeTimer)
     modal.querySelector('[role=status]').textContent=''
     tab=next;query=model=session=result='';pageNo=0
@@ -20,8 +21,11 @@
     const b=e.target.closest('button')
     if(!b)return
     const d=b.dataset
+    if(d.band){priceBand=d.band;return paint()}
+    if('reprice' in d)return requestPricing(true)
+    if('editPrices' in d){editing=!editing;return paint(true)}
     if('close' in d)return modal.close()
-    if('refresh' in d){queueHistory();if(!report)paint();return}
+    if('refresh' in d){queueHistory();b.setAttribute('aria-busy','true');if(!report)paint();return}
     if(d.tab||d.go)return navigate(d.tab||d.go)
     if(d.heat)heat=d.heat
     else if(d.projectMetric)projectMetric=d.projectMetric
@@ -52,7 +56,11 @@
   function handleInput({target:el}){
     if(el.dataset.find){
       query=el.value;pageNo=0
-      if(el.dataset.find==='settings')modal.querySelector('[data-settings]').innerHTML=settingRows()
+      if(el.dataset.find==='settings'){
+        const rows=modal.querySelector('[data-settings]')
+        rows.innerHTML=settingRows()
+        enhanceMenus(rows)
+      }
       else modal.querySelector('[data-results]').innerHTML=eventRows()
     }
     if(el.type==='range'||el.type==='color'){
@@ -107,6 +115,7 @@
     box.onclick=handleClick
     box.oninput=handleInput
     box.onchange=handleChange
+    box.onfocusout=e=>{if(queuedPaint&&e.target.type==='date')queueMicrotask(()=>{if(queuedPaint)repaintWhenIdle()})}
     box.onsubmit=e=>{e.preventDefault();if(e.target.matches('[data-prices]'))savePrices(e.target)}
     const refreshTimer=setInterval(()=>{
       if(prefs.refresh&&!document.hidden&&!['settings','prices'].includes(tab))queueHistory()
@@ -134,13 +143,13 @@
       if(!box.open)return
       box.open=false; events.abort();observer.disconnect();shell.remove()
       entry?.removeAttribute('aria-current')
-      if(modal===box){clearInterval(refreshTimer);clearTimeout(noticeTimer);reportId=0;report=null;modal=null;query='';positionDashboard=()=>{}}
+      if(modal===box){clearInterval(refreshTimer);clearTimeout(noticeTimer);closePicker();queuedPaint=false;editing=false;modal=null;query='';positionDashboard=()=>{}}
       if(restore?.isConnected)restore.focus({preventScroll:true})
     }
     const observer=new ResizeObserver(positionDashboard)
     if(entry)observer.observe(entry.closest('[data-sidebar-nav-list]')||entry)
     document.addEventListener('keydown',e=>{
-      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();box.close()}
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(picker)closePicker(true);else box.close()}
     },{capture:true,signal})
     document.addEventListener('pointerdown',e=>{
       if(!e.composedPath().includes(shell)&&!e.composedPath().includes(entry)&&!e.composedPath().includes(quick))box.close()
@@ -150,6 +159,7 @@
     document.body.append(shell)
     group='general';range=prefs.range;detailOpen=false;heat=projectMetric='total'
     box.open=true
+    if(firstTab!=='settings')queueHistory()
     entry?.setAttribute('aria-current','page')
     positionDashboard()
     navigate(prefs.enabled?firstTab:'settings')

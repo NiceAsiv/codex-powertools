@@ -1,6 +1,6 @@
 # 从 Agy 和 Codex++ 到 Codex PowerTools
 
-对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.9.0 中的对应入口。两款原工具都不需要运行。
+对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.9.1 中的对应入口。两款原工具都不需要运行。
 
 ## 在哪里找
 
@@ -11,7 +11,7 @@
 | 看最近一次请求 | 请求事件 | 每页 40 条，可按会话、模型、结果或关键字筛选 |
 | 排查错误 | 错误事件 | 只显示脱敏的类别与时间，可复制摘要 |
 | 看还能用多少 | 额度 | 显示上报的 5 小时或周窗口和重置时间。切换账号后留意快照时间 |
-| 换算费用 | 价格 | 本机自填单价，统一按美元估算，不自动联网取价 |
+| 换算费用 | 价格 | 按 [OpenAI 标准价](https://developers.openai.com/api/docs/pricing) 估算，保留本机自定义价格。自动刷新失败时沿用已有快照 |
 | 改气泡或收紧段落 | 设置 → 常规与外观 | 可调颜色及浓度，独立预览。字体设置仅作用于面板 |
 | 显示工作状态 | 设置 → 动效与侧栏 | 开启生成时流光、标题栏入口或侧栏日期 |
 | 只留圆环或同时看额度 | 设置 → 统计与增强 | 圆环、速度可独立开关，可加剩余额度指示器。双环需要两条有效快照 |
@@ -21,6 +21,8 @@
 | 移动设置 | 设置 → 系统与维护 | 复制显示配置，在另一台设备粘贴导入。不会带走对话、账号和单价 |
 
 ## 适配范围
+
+面板更新参考 Agy 的[版本检查](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/native-ui.js)与[菜单组件](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/native-panels.js)。价格刷新参考它的[本地快照与在线更新](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/pricing.mjs)，数据源换成 OpenAI 的公开价表。
 
 - 本机支持桌面与 CLI 用量合并。统计口径、保留范围和误差见[数据说明](README.md#数据说明)。
 - 消息气泡、轮次标注、侧栏日期和标题栏入口依赖 Codex 界面标记。客户端不提供对应标记时跳过，保留原生界面。

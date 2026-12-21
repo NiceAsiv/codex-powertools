@@ -55,7 +55,7 @@ const details={context:{total:83205,categories:groups.map(([label,tokens,list])=
 // Synthetic prices and history are scoped to the demo. No access to the user's preferences.
 const memory=new Map([
   ['codex-powertools.display.v1',JSON.stringify({range:'cycle'})],
-  ['codex-powertools.prices.v1',JSON.stringify({'gpt-5.4':[2,12,.2,null],'gpt-5.4-mini':[.8,4,.08,null],'gpt-5.3-codex':[1,7,.1,null]})]
+  ['codex-powertools.prices.v1','{}']
 ])
 const pt=((localStorage)=>(X_SCRIPT)(assets))({getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)})
 const hour=3600000,now=Date.now()
@@ -71,7 +71,14 @@ function historySample(){
   for(let i=1;i<=2;i++)rows.push({kind:i===1?'error':'retry',reason:i===1?'请求超时':'自动重试',s:0,t:now-10*i*hour,model:'gpt-5.4'})
   return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,currentQuota:true,sessions:['Compass','Orbit','Atlas'].map((project,i)=>({project,label:'demo-0'+i,current:!i,cli:i===2}))}
 }
-setInterval(()=>{if(!document.querySelector('[data-powertools-shell]'))return;const id=pt.probe().report;if(id)pt.history(id,historySample())},100)
+const priceSample=${read('assets/openai-prices.json')}
+let holdDemo=false
+setInterval(()=>{
+  if(holdDemo||!document.querySelector('[data-powertools-shell]'))return
+  const {report,price}=pt.probe()
+  if(report)pt.history(report,historySample())
+  if(price)pt.pricing(price,priceSample)
+},100)
 const stats={...details.speed,window:258400,usage:sample.events.at(-1),quota:snapshot}
 pt.receive(demo.id,'demo-v1',stats,details.context)
 </script></html>`

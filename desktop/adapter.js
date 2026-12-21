@@ -22,6 +22,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     const current=readPage()
     if(current!==selected){
       if(selected)modal?.close()
+      changeHistoryScope()
       for(const v of views)v.close()
       selected=current;data=null;detail={};want=false;update()
     }
@@ -76,9 +77,15 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   }
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
+  queueHistory()
   return {
-    version:'0.9.0',uiRevision:4,receive,history:receiveHistory,
-    probe(){sync();return {id:selected,report:reportId,paused:!prefs.enabled,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}},
+    version:'0.9.1',uiRevision:5,receive,history:receiveHistory,pricing:receivePricing,
+    probe(){
+      sync()
+      if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
+      return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want,
+        hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
+    },
     dispose(){
       clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
       for(const f of faces)document.fonts.delete(f)

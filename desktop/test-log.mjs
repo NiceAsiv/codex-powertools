@@ -3,6 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import {runInNewContext} from 'node:vm'
+import {fetchRates,parseRates} from './dist/backend/pricing.mjs'
 import {desktopPages} from './dist/backend/targets.mjs'
 const main={type:'page',id:'AA',url:'app://-/index.html'}
 const candidates=['/avatar-overlay','/chatgpt/quick-chat-prewarm','/chatgpt/quick-chat','/thread/example']
@@ -19,6 +21,33 @@ try{
   assert.equal(await backend.inspect({id:'../../bad',day,kind:'context'}),null)
   assert.equal(await backend.inspect({id,day,kind:'open'}),null)
   if(home){
+    const pricingDoc=[
+      'Prices per 1M tokens. Short for requests with up to 272,000 input tokens.',
+      '### Standard pricing data',
+      '| Model | Short context input | Short context output | Short context cached input | Short context 30m write | Short context 12h write | Long context input | Long context output | Long context cached input | Long context 30m write | Long context 12h write |',
+      '| gpt-test | $1 | $4 | $0.1 | $3 | $5 | $2 | $6 | $0.2 | $4 | $7 |',
+      '| Model | Input | Output | Cached input |',
+      ...[1,2,3,4].map(i=>'| gpt-unit-'+i+' | $2 | $8 | - |'),
+      '### Fast pricing data','| Model | Input | Output | Cached input |','| gpt-test | $100 | $400 | $10 |',
+      'Standard','','### Grouped Pricing Table data','','| Category | Model | Input | Output | Cached input | 30m write | 12h write |',
+      '| Codex | gpt-example-codex | $2 | $8 | $0.2 | - | - |'
+    ].join('\n')
+    assert.throws(()=>parseRates(pricingDoc.replace('Standard pricing','Fast pricing')))
+    assert.throws(()=>parseRates(pricingDoc.replace('$0.1','-9')))
+    const sampleRates=await fetchRates(async (url,options)=>{
+      assert.equal(url,'https://developers.openai.com/api/docs/pricing.md')
+      assert.equal(options.credentials,'omit')
+      assert.equal(options.redirect,'error')
+      return new Response(pricingDoc)
+    })
+    assert.equal(sampleRates.rates['gpt-example-codex'].short[0],2)
+    const lib=fs.readFileSync(new URL('pricing.js',import.meta.url),'utf8').replace('/*RATES*/{}','sampleRates')
+    const estimate=runInNewContext(lib+'\ncharge',{sampleRates,stored:()=>null,num:n=>Number.isFinite(n)&&n>=0})
+    const u={model:'gpt-test',input:272000,output:10,cached:100,written:20}
+    assert.equal(estimate(u),(272000-120+40+10+60)/1e6)
+    assert.equal(estimate({...u,input:272001}),((272001-120)*2+60+20+80)/1e6)
+    assert.equal(estimate({...u,model:'codex-auto-review'}),null)
+    console.log('OK: standard-only pricing, cache accounting, long threshold, grouped models, malformed source')
     const dir=path.join(home,'sessions',day)
     fs.mkdirSync(dir,{recursive:true})
     const file=path.join(dir,'rollout-test-'+id+'.jsonl')
@@ -48,7 +77,7 @@ try{
     const end=(await call('speed')).total
     fs.appendFileSync(file,'{"type":"token_usage_record"')
     assert.equal((await call('speed')).total,end)
-    const {scan,createHistory}=await import('./dist/backend/analytics.mjs')
+    const {scan,createHistory,readIndex,writeIndex,updateReport}=await import('./dist/backend/analytics.mjs')
     const root=path.join(home,'sessions'),cache=new Map()
     const snapshot=()=>scan(root,id,cache)
     assert.equal(snapshot().rows.length,20)
@@ -73,8 +102,34 @@ try{
     assert.ok(!JSON.stringify(report).includes(id))
     assert.deepEqual(snapshot().rows,report.rows)
     assert.deepEqual((await createHistory()(id)).rows,report.rows)
+    const index=path.join(home,'cache','index.gz')
+    writeIndex(index,cache)
+    const {gunzipSync}=await import('node:zlib')
+    const raw=gunzipSync(fs.readFileSync(index)).toString()
+    assert.ok(!raw.includes(id)&&!raw.includes(home)&&!/PRIVATE|secret|SECRET|rollout-test-/.test(raw))
+    const restored=readIndex(index)
+    const first=updateReport(report)
+    const current=scan(root,id,restored)
+    assert.equal(restored.readBytes||0,0)
+    const noChange=updateReport(current,null,first.version)
+    assert.equal(noChange.unchanged,true)
+    assert.equal(noChange.rows,undefined)
+    const offset=fs.statSync(file).size
+    record(40,'new-request',23000)
+    const latest=scan(root,id,restored)
+    assert.equal(restored.readBytes,fs.statSync(file).size-offset)
+    assert.deepEqual(latest.rows,scan(root,id).rows)
+    const delta=updateReport(latest,first,first.version)
+    assert.ok(delta.keep>0)
+    assert.deepEqual(delta.rows.concat(first.rows.slice(-delta.keep)),latest.rows)
+    assert.ok(!updateReport(scan(root,id),first,'wrong-version').base)
+    fs.writeFileSync(index,'corrupted')
+    assert.equal(readIndex(index).size,0)
     fs.truncateSync(extra)
-    assert.equal(snapshot().rows.length,22)
+    assert.equal(snapshot().rows.length,23)
+    fs.unlinkSync(extra)
+    assert.equal(scan(root,id,restored).sessions.length,1)
+    console.log('OK: restart cache, unchanged zero bytes, append delta, truncation, delete, bad cache, no private strings')
     console.log('OK: history worker, dual IDs, partial lines, CLI, legacy snapshots, quotas, privacy, truncation')
     console.log('OK: scope, duplicates, overlap, incremental refresh, partial records, context sum, privacy')
   }else{

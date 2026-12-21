@@ -10,7 +10,7 @@ assert 'SIL Open Font License' in font['name'].getDebugName(13)
 notice=font['name'].getDebugName(0)
 ofl=(base/'licenses/LICENSE-inter').read_text('utf8').split('\n',1)[1]
 (base/'licenses/LICENSE-noto').write_text(notice+'\n'+ofl,encoding='utf8')
-source=''.join((base/p).read_text('utf8') for p in ['widget.js','mount.js','sidebar.js','dashboard.js','options.js','backend/analytics.mjs','../lib/context.mjs'])
+source=''.join((base/p).read_text('utf8') for p in ['widget.js','mount.js','sidebar.js','dashboard.js','options.js','pricing.js','picker.js','backend/analytics.mjs','../lib/context.mjs'])
 source+='优化桌面端工具栏设置新聊天项目会话插件运行环境发送输入下一步消息标题帮助复制最近打开你好当前权限无限制默认当前使用模型已连接标准快速中高低自动助手分析请开始整理代码状态发布前检查工作区文件'
 chars={ord(c) for c in source if ord(c)>0x2fff}
 options=subset.Options()

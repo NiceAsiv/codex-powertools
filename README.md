@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>模型名旁边看上下文和速度，侧栏里查用量、额度和请求明细。</p>
-  <p>v0.9.0 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.9.1 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
@@ -25,7 +25,9 @@
 
 从侧栏打开 **PowerTools**。在概览里选时间，按模型和项目查看用量。点项目名可以查看它的请求。要看刚才那段对话，点「当前会话」。
 
-**额度** 显示 Codex 上次返回的剩余比例和重置时间。想估算费用，可以在 **价格** 里填每百万 Token 单价。没有单价的模型显示「—」。
+**额度** 显示 Codex 上次返回的剩余比例和重置时间。**价格** 从 [OpenAI 官方价格表](https://developers.openai.com/api/docs/pricing) 更新。未公布单价的模型显示「—」，也可以自己填。费用按标准 API 单价估算。
+
+![深色时间菜单](desktop/picker-dark.png)
 
 **设置** 可以搜索。想让输入框更简洁，可以只留圆环，或选「仅图标」。用户气泡、工作流光、每轮用时和底栏统计默认关闭。
 
@@ -67,7 +69,7 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray -ReopenAfterExit
 
 ## 数据说明
 
-输入框读数随当前会话日志更新。打开统计面板时汇总本机用量。上下文分类、速度和费用均为估算值。增强模式会为 Codex 开启随机本机调试端口，其他本机进程也可能访问。仅在可信电脑上使用。[查看启动状态、数据来源与卸载步骤](desktop/README.md)
+输入框读数随当前会话日志更新。统计面板先显示本机缓存，再在后台读取日志增量。上下文分类、速度和费用均为估算值。增强模式会为 Codex 开启随机本机调试端口，其他本机进程也可能访问。仅在可信电脑上使用。[查看启动状态、数据来源与卸载步骤](desktop/README.md)
 
 ## 致谢
 

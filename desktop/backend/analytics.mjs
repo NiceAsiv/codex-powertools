@@ -3,7 +3,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import {createHash} from 'node:crypto'
-import {parentPort,Worker} from 'node:worker_threads'
+import {parentPort,Worker,workerData} from 'node:worker_threads'
+import {gzipSync,gunzipSync} from 'node:zlib'
+import {isDeepStrictEqual} from 'node:util'
 import {completeLines,quota} from './session-lines.mjs'
 
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
@@ -33,11 +35,12 @@ function project(c,x){
     return
   }
   if(x.type==='response_item'){
-    if(!p.call_id)return
+    if(typeof p.call_id!=='string'||!p.call_id)return
+    const call=hash(p.call_id)
     if(['function_call','custom_tool_call'].includes(p.type)){
       if(!c.tools.size)c.busy=t
-      c.tools.add(p.call_id)
-    }else if(p.type?.endsWith('call_output')&&c.tools.delete(p.call_id)&&!c.tools.size){
+      c.tools.add(call)
+    }else if(p.type?.endsWith('call_output')&&c.tools.delete(call)&&!c.tools.size){
       c.pause+=t-c.busy
     }
     return
@@ -98,11 +101,16 @@ export function scan(dir,selected,cache=new Map()){
   if(fs.existsSync(dir))for(const {file,id} of logs(dir)){
     try{
       const st=fs.statSync(file)
-      let c=cache.get(file)
-      if(!c||c.birth!==st.birthtimeMs||st.size<c.offset||st.size===c.offset&&st.mtimeMs!==c.mtime){
+      const key=hash(path.relative(dir,file))
+      let c=cache.get(key)
+      if(!c||c.birth!==st.birthtimeMs||c.ino!==st.ino||st.size<c.size||st.size===c.size&&st.mtimeMs!==c.mtime){
         c={offset:0,birth:st.birthtimeMs,model:'未知模型',rows:[],tools:new Set(),seen:new Set(),pause:0}
       }
-      for(const line of completeLines(file,c,st.size)){
+      if(c.size!==st.size){
+        cache.dirty=true
+        cache.readBytes=(cache.readBytes||0)+st.size-c.offset
+      }
+      if(c.size!==st.size)for(const line of completeLines(file,c,st.size)){
         const head=line.subarray(0,360).toString()
         if(!/token_usage_record|session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|rate_limits|error|retry|call/.test(head))continue
         if(line.length>131072){
@@ -114,8 +122,8 @@ export function scan(dir,selected,cache=new Map()){
         try{x=JSON.parse(line.toString())}catch{continue}
         project(c,x)
       }
-      c.mtime=st.mtimeMs
-      cache.set(file,c);keep.add(file)
+      c.mtime=st.mtimeMs;c.size=st.size;c.ino=st.ino
+      cache.set(key,c);keep.add(key)
       if(c.quota?.t>(latest?.t||0))latest=c.quota
       if(selected===id)current=c.quota
       if(!c.rows.length)continue
@@ -128,23 +136,74 @@ export function scan(dir,selected,cache=new Map()){
         }
         rows.push({...(item.row||item),s})
       }
-    }catch{unreadable++;cache.delete(file)}
+    }catch{unreadable++}
   }
-  for(const k of cache.keys())if(!keep.has(k))cache.delete(k)
+  for(const k of cache.keys())if(!keep.has(k)){cache.delete(k);cache.dirty=true}
   rows.sort((a,b)=>b.t-a.t)
   const limit=60000
   return {rows:rows.slice(0,limit),sessions,quota:current||latest,currentQuota:!!current,
     unreadable,omitted:Math.max(0,rows.length-limit),at:Date.now()}
 }
 
-if(parentPort){
+// Cache projected counters and byte offsets only. No raw file names, tool IDs,
+// prompts, responses or account details. A corrupt or stale cache is disposable.
+export function readIndex(file){
   const cache=new Map()
+  if(!file)return cache
+  try{
+    const packed=fs.readFileSync(file)
+    const json=gunzipSync(packed,{maxOutputLength:64*1024*1024}).toString()
+    if(json.slice(0,16)!==hash(json.slice(16)))return cache
+    for(const [key,c] of JSON.parse(json.slice(16))){
+      if(!Array.isArray(c.rows)||!Number.isSafeInteger(c.offset)||c.offset<0||c.offset>c.size)throw Error()
+      c.tools=new Set(c.tools)
+      c.seen=new Set(c.rows.map(v=>v.id).filter(Boolean))
+      c.first=c.rows[c.first]?.row??null
+      cache.set(key,c)
+    }
+  }catch{cache.clear()}
+  return cache
+}
+export function writeIndex(file,cache){
+  if(!file||!cache.dirty)return
+  const tmp=file+'.'+process.pid+'.tmp'
+  try{
+    const json=JSON.stringify(Array.from(cache,([k,c])=>[k,{...c,tools:[...c.tools],seen:undefined,
+      first:c.first?c.rows.findIndex(v=>v.row===c.first):-1}]))
+    if(Buffer.byteLength(json)>64*1024*1024-16)return
+    fs.mkdirSync(path.dirname(file),{recursive:true})
+    fs.writeFileSync(tmp,gzipSync(hash(json)+json,{level:1}),{mode:0o600})
+    fs.renameSync(tmp,file)
+    cache.dirty=false
+  }catch{try{fs.unlinkSync(tmp)}catch{}}
+}
+// Newest first. The suffix is normally unchanged. Late TTFT, removed sessions
+// and reordered events are compared, not assumed to be append-only.
+export function updateReport(next,previous,known){
+  const {at,...projected}=next
+  next.version=hash(JSON.stringify(projected))
+  if(known===next.version)return {unchanged:true,at,version:known}
+  if(!previous||previous.version!==known)return next
+  let keep=0
+  while(keep<Math.min(previous.rows.length,next.rows.length)&&
+    isDeepStrictEqual(previous.rows.at(-keep-1),next.rows.at(-keep-1)))keep++
+  return keep?{...next,base:known,keep,rows:next.rows.slice(0,next.rows.length-keep)}:next
+}
+if(parentPort){
   const dir=path.resolve(process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),'sessions')
-  parentPort.on('message',id=>parentPort.postMessage(scan(dir,id,cache)))
+  const file=workerData?.cacheDir&&path.join(workerData.cacheDir,'usage-v1-'+hash(dir)+'.gz')
+  const cache=readIndex(file)
+  let previous
+  parentPort.on('message',({id,known})=>{
+    const next=scan(dir,id,cache)
+    parentPort.postMessage(updateReport(next,previous,known))
+    previous=next
+    writeIndex(file,cache)
+  })
 }
 
 // Scan on demand, off the status-bar path. Release the index after two minutes idle.
-export function createHistory(){
+export function createHistory(cacheDir){
   let worker,expire,pending
   function release(w){
     if(!w||worker!==w)return
@@ -152,10 +211,10 @@ export function createHistory(){
     pending?.(null);pending=null
     void w.terminate()
   }
-  return id=>new Promise(resolve=>{
+  return (id,known)=>new Promise(resolve=>{
     if(pending)return resolve(null)
     if(!worker){
-      const w=worker=new Worker(new URL(import.meta.url),{execArgv:[]})
+      const w=worker=new Worker(new URL(import.meta.url),{execArgv:[],workerData:{cacheDir}})
       w.on('error',()=>release(w))
       w.on('exit',()=>release(w))
       w.on('message',report=>{
@@ -168,6 +227,6 @@ export function createHistory(){
     const w=worker
     expire=setTimeout(()=>release(w),60000).unref()
     pending=resolve
-    w.postMessage(id)
+    w.postMessage({id,known})
   })
 }

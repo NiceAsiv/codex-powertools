@@ -8,7 +8,7 @@ assert(['check','panel','probe','history'].includes(mode))
 const list=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(4000)})).json()
 const targets=desktopPages(list)
 assert(targets.length,'No Codex desktop page')
-async function inspect(panel,layout,history){
+async function inspect(panel,layout,history,prices){
   const q=s=>document.querySelector(s)
   const visible=e=>{
     const r=e?.getBoundingClientRect()
@@ -53,11 +53,21 @@ async function inspect(panel,layout,history){
   if(panel&&!document.hidden&&entry&&pt&&!dashboard()&&!document.querySelector('dialog[open]')){
     let opened
     try{
+      const started=performance.now()
       entry.click()
       const page=opened=dashboard()
       result.open=visible(page)
       result.tabs=page?.querySelectorAll('nav [data-tab]').length
       if(history){
+        result.immediate=!!page.querySelector('.tiles')
+        for(let n=0;n<750&&dashboard()===page&&!page.querySelector('.tiles')&&pt.probe().report;n++)await new Promise(ok=>setTimeout(ok,20))
+        if(dashboard()!==page)return result
+        result.firstDataMs=page.querySelector('.tiles')?.offsetHeight?Math.round(performance.now()-started):null
+        if(result.immediate){
+          page.querySelector('[data-picker=range]')?.click()
+          result.picker=!!page.querySelector('.pick-menu [aria-selected=true]')
+          page.querySelector('[data-picker=range]')?.click()
+        }
         for(let n=0;n<75&&dashboard()===page&&pt.probe().report;n++)await new Promise(ok=>setTimeout(ok,200))
         if(dashboard()!==page)return result
         result.history=page.querySelectorAll('.tiles .tile').length===3&&page.querySelectorAll('.heat i').length===336
@@ -72,6 +82,14 @@ async function inspect(panel,layout,history){
         }
         page.querySelector('[data-tab=quota]')?.click()
         result.quota=!!page.querySelector('.budget')
+        if(prices){
+          page.querySelector('[data-tab=prices]')?.click()
+          page.querySelector('[data-reprice]')?.click()
+          for(let n=0;n<165&&dashboard()===page&&pt.probe().price;n++)await new Promise(ok=>setTimeout(ok,100))
+          if(dashboard()!==page)return result
+          result.fetched=!pt.probe().price&&!!page.querySelector('.sync-info:not(.bad)')
+          result.hasPrices=!!page.querySelector('.official a')
+        }
       }
       page?.querySelector('[data-tab="settings"]')?.click()
       result.settings=!!page?.querySelector('input[data-pref=enabled]')
@@ -84,9 +102,9 @@ for(const tab of targets){
   const ws=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+tab.id)
   try{
     const report=await new Promise((ok,fail)=>{
-      const timer=setTimeout(()=>fail(Error('No response')),22000);timer.unref()
+      const timer=setTimeout(()=>fail(Error('No response')),37000);timer.unref()
       ws.onerror=()=>fail(Error('Codex not reachable'))
-      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+')',returnByValue:true,awaitPromise:true}}))
+      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+','+process.argv.includes('--refresh-prices')+')',returnByValue:true,awaitPromise:true}}))
       ws.onmessage=e=>{
         const msg=JSON.parse(e.data)
         if(msg.id!==1)return
@@ -100,6 +118,7 @@ for(const tab of targets){
       report.speedVisible&&(report.beforeActions||report.separate)
       &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
       &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered)
+      &&(!process.argv.includes('--refresh-prices')||report.fetched&&report.hasPrices&&report.picker&&report.immediate)
       &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}
 }
