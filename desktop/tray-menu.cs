@@ -111,7 +111,7 @@ namespace PanelUI {
             badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
             Add(header,badge,10);
             Add(header,Text("PowerTools",15,600,fg),46);
-            Add(header,Text("v0.10.3",12,400,sub),11,true);items.Children.Add(header);
+            Add(header,Text("v0.10.4",12,400,sub),11,true);items.Children.Add(header);
             card.Background=tint;card.CornerRadius=new CornerRadius(13);
             card.Margin=new Thickness(4,0,4,6);card.Padding=new Thickness(14,12,14,12);
             var content=new StackPanel();var headline=new Grid{Height=21};

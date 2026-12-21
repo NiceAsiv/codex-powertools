@@ -161,6 +161,6 @@ const key='codex-powertools.display.v1'
     }
     if(!filter&&group==='system')rows+=`<div class="sheet"><div class="option"><div><b>迁移设置</b><small>只包含界面偏好。粘贴之前复制的 JSON 即可导入。</small></div><div class="actions"><button class="pill" data-copy="config">复制配置</button><button class="pill" data-import>导入配置</button></div></div>
     <div class="import" hidden><textarea aria-label="粘贴 JSON 配置" placeholder="粘贴 JSON 配置" maxlength="12000"></textarea><button class="pill" data-apply>应用配置</button></div>
-    <div class="option"><div><b>Codex PowerTools</b><small>统计在本机完成。清除单价不会影响用量记录。</small></div><span class="tag">v0.10.3</span></div></div>`
+    <div class="option"><div><b>Codex PowerTools</b><small>统计在本机完成。清除单价不会影响用量记录。</small></div><span class="tag">v0.10.4</span></div></div>`
     return rows||empty('没有匹配的设置','试试搜索「额度」或「气泡」')
   }

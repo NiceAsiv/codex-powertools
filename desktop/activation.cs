@@ -35,12 +35,46 @@ public static class LoginCheck {
     struct InputInfo { public uint size, tick; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo input);
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     delegate bool Callback(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb, IntPtr data);
 
+    public static bool Foreground(int id) {
+        uint owner;
+        return GetWindowThreadProcessId(GetForegroundWindow(),out owner)!=0 && owner==id;
+    }
+    public static uint InputStamp() {
+        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
+        return GetLastInputInfo(ref sample)?sample.tick:0;
+    }
+    public static uint IdleMs(uint stamp) {
+        return unchecked((uint)Environment.TickCount-stamp);
+    }
+    // Similar to Codex++ user_seems_active, but only for a fresh candidate
+    // whose original input sample changed during preflight. Never open a log.
+    public static string CheckSessionWrites(string root,long fromTicks) {
+        try {
+            if(!System.IO.Directory.Exists(root))return "unavailable";
+            var pending=new System.Collections.Generic.Stack<System.IO.DirectoryInfo>();
+            pending.Push(new System.IO.DirectoryInfo(root));
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(pending.Count>0){
+                var dir=pending.Pop();
+                if((dir.Attributes & System.IO.FileAttributes.ReparsePoint)!=0)return "link";
+                foreach(var entry in dir.EnumerateFileSystemInfos()){
+                    if(watch.ElapsedMilliseconds>750)return "timeout";
+                    var sub=entry as System.IO.DirectoryInfo;
+                    if(sub!=null)pending.Push(sub);
+                    else if(String.Equals(entry.Extension,".jsonl",StringComparison.OrdinalIgnoreCase) &&
+                            entry.LastWriteTimeUtc.Ticks>=fromTicks)return "active";
+                }
+            }
+            return "quiet";
+        }catch(Exception){return "unavailable";}
+    }
     static bool NoExtraWindows(int id, IntPtr allowed) {
         return EnumWindows(delegate(IntPtr w,IntPtr unused) {
             uint owner;

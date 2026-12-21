@@ -43,6 +43,12 @@ try {
     if($result -ne $want -or $opens -ne $n){throw "Expected $want ($n), got $result ($opens)"}
   }
   $cmd='"'+$app.Exe+'"'
+  $update='--codex-update-attempt=01234567-89ab-4cde-8abc-0123456789ab'
+  if((Get-PTLaunchKind $app "$cmd $update") -ne 'plain' -or
+     (Get-PTLaunchKind $app "$cmd $update" -Describe) -ne 'store-update' -or
+     (Get-PTLaunchKind $app "$cmd $ptFlags $update") -ne 'enhanced' -or
+     (Get-PTLaunchKind $app "$cmd $update --profile") -ne 'ignore' -or
+     (Get-PTLaunchKind $app "$cmd --codex-update-attempt=wrong") -ne 'ignore'){throw 'Update marker classification failed'}
   if((Get-PTLaunchKind $app $cmd) -ne 'plain' -or (Get-PTLaunchKind $app "$cmd $ptFlags") -ne 'enhanced' -or
     (Get-PTLaunchKind $app "$cmd --type=renderer") -ne 'ignore'){throw 'Classification failed'}
   $list=@($plain); $ResumeOwner=170; $Born=$bornAt.Ticks
@@ -92,6 +98,15 @@ try {
     }
     return $false
   }
+  function Get-PTInputSample {
+    if($sampleMode -eq 'busy'){return [pscustomobject]@{Stamp=789;Idle=50}}
+    if($sampleMode -eq 'settled'){
+      $script:polls++
+      return [pscustomobject]@{Stamp=789;Idle=($script:polls*500)}
+    }
+    return [pscustomobject]@{Stamp=$InputTick;Idle=1000}
+  }
+  function Get-PTSessionActivity($created){if($writing){return 'active'};return 'quiet'}
   function Test-PTNoActivity($id,$allowed,$born){
     if($outcome -eq 'splash'){
       if($InputTick -ne 785){throw 'Input baseline moved'}
@@ -189,6 +204,17 @@ try {
   $script:list=@($plain); $wantedId=271; $script:windowChecks=0; $outcome='splash'
   Assert-State 'idle' 5
   if($windowChecks -ne 4 -or $attached -ne 4 -or $requested -ne 13 -or $forced -ne 2){throw 'Wrong transient window decision'}
+  $script:list=@($plain); $outcome='quit'
+  $sampleMode='busy'; Assert-State 'not-enhanced' 5
+  $sampleMode='settled'; $script:polls=0; $writing=$true; Assert-State 'not-enhanced' 5
+  if($requested -ne 13 -or $forced -ne 2){throw 'Touched active client'}
+  $writing=$false; $script:polls=0; Assert-State 'idle' 6
+  if($requested -ne 14 -or $attached -ne 5 -or $forced -ne 2 -or
+     $decisions -notcontains 'event=session-check writes=quiet polls=3'){throw 'Preflight input did not settle'}
+  $sampleMode=''; $script:list=@($plain); $outcome='timeout'; $writing=$true
+  Assert-State 'not-enhanced' 6
+  if($forced -ne 2 -or $decisions -notcontains 'event=timeout-session-check writes=active'){throw 'Forced while user session was active'}
+  Write-Output 'OK: Store update UUID only, deferred preflight, no close on busy input, no forced exit during session activity'
   Write-Output 'OK: stale Store manifest, runtime preflight, transient extra window, two clean checks before close'
   $WatchOwner=0; $ResumeOwner=0; $InputTick=0
   Write-Output 'OK: taskbar detection, exit stays closed, stale PID, input, extra window, manual exit, normal and guarded fallback'

@@ -42,6 +42,16 @@ sealed class PowerTools : ApplicationContext {
     readonly string name;
     readonly Icon image;
     Process observed, launcher;
+    string runId=Guid.NewGuid().ToString("N").Substring(0,12);
+    string lastError;
+    void Trace(string message) {
+        try {
+            var file=FileIn("launch.log");
+            if(File.Exists(file) && new FileInfo(file).Length>=524288)File.Copy(file,FileIn("launch.previous.log"),true);
+            if(File.Exists(file) && new FileInfo(file).Length>=524288)File.WriteAllText(file,"");
+            File.AppendAllText(file,DateTime.UtcNow.ToString("O")+" run="+runId+" src=tray "+message+Environment.NewLine);
+        } catch(Exception) { /* Diagnostics must never interfere with the client. */ }
+    }
     string state;
     PanelUI.Flyout menu;
     bool reopen, paused;
@@ -140,6 +150,7 @@ sealed class PowerTools : ApplicationContext {
         name = File.ReadAllText(FileIn("app.name")).Trim();
         if (name != "ChatGPT" && name != "Codex") throw new InvalidDataException();
         paused=File.Exists(FileIn("paused"));
+        Trace("event=start version=0.10.4 paused="+paused+" watch="+WatchNew+" login="+LoginEnabled+" loginConflict="+ResolveLogin);
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
         icon.MouseUp+=delegate(object sender,MouseEventArgs e){
@@ -165,7 +176,12 @@ sealed class PowerTools : ApplicationContext {
         timer.Interval = 950;
         timer.Tick += delegate {
             try { Tick(); }
-            catch (Exception) { Status("已跳过无法确认的窗口"); }
+            catch (Exception error) {
+                var reason=error.GetType().Name;
+                if(reason!=lastError)Trace("event=probe-error type="+reason);
+                lastError=reason;
+                Status("已跳过无法确认的窗口");
+            }
         };
         timer.Start();
     }
@@ -173,7 +189,10 @@ sealed class PowerTools : ApplicationContext {
         var input=discovered?ColdStart.Capture():0;
         var born=p.StartTime.ToUniversalTime();
         using(var self=Process.GetCurrentProcess()){
-            Launch(ColdStart.Flags(p.Id,born,watchAfter,DateTime.UtcNow,discovered,WatchNew,self.Id,input));
+            var now=DateTime.UtcNow;
+            Launch(ColdStart.Flags(p.Id,born,watchAfter,now,discovered,WatchNew,self.Id,input),
+                "pid="+p.Id+" ageMs="+(long)(now-born).TotalMilliseconds+" discovered="+discovered+
+                " afterMonitor="+(born>watchAfter)+" inputAvailable="+(input!=0));
         }
         observed=p;
     }
@@ -190,17 +209,20 @@ sealed class PowerTools : ApplicationContext {
         return package.StartsWith("OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)
             && package.EndsWith("__2p2nqsd0c76g0",StringComparison.OrdinalIgnoreCase);
     }
-    void Launch(string flags) {
+    void Launch(string flags,string detail="") {
         if (launcher != null && !launcher.HasExited) return;
         if (launcher != null) launcher.Dispose();
+        runId=Guid.NewGuid().ToString("N").Substring(0,12);
+        Trace("event=launch watch="+WatchNew+" paused="+paused+" candidate="+flags.Contains(" -WatchOwner ")+" "+detail);
         var ps = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         var args = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" +
-            FileIn("start.ps1") + "\" " + flags;
+            FileIn("start.ps1") + "\" -RunId "+runId+" " + flags;
         activationPending=!flags.StartsWith("-ResumeOwner ") || flags.Contains(" -WatchOwner ");
         File.WriteAllText(FileIn("launcher.status"),"checking");
         launcher = Process.Start(new ProcessStartInfo(ps,args) {
             WorkingDirectory=root, UseShellExecute=false, CreateNoWindow=true, WindowStyle=ProcessWindowStyle.Hidden
         });
+        Trace("event=worker-started worker="+launcher.Id);
         Status("正在连接");
     }
     void Tick() {
@@ -221,6 +243,7 @@ sealed class PowerTools : ApplicationContext {
                                 if(observed!=null)observed.Dispose();
                                 observed=p;
                                 activationPending=false;
+                                Trace("event=verified-owner pid="+p.Id);
                             } else p.Dispose();
                         } catch (ArgumentException) {}
                     }
@@ -232,6 +255,8 @@ sealed class PowerTools : ApplicationContext {
                 if (result == "sidebar-ready") Status("PowerTools 已加载");
                 return;
             }
+            Trace("event=worker-exit code="+launcher.ExitCode+" state="+
+                (System.Text.RegularExpressions.Regex.IsMatch(result,@"^[a-z-]{1,40}$")?result:"unknown"));
             launcher.Dispose();
             launcher = null;
             // Never attempt a second restart on an unconfirmed Store activation.
@@ -249,6 +274,7 @@ sealed class PowerTools : ApplicationContext {
         }
         if (observed != null) {
             if (!observed.HasExited) return;
+            Trace("event=client-exit pid="+observed.Id+" reopen="+reopen);
             observed.Dispose();
             observed = null;
             if (reopen) {
@@ -269,6 +295,7 @@ sealed class PowerTools : ApplicationContext {
         }
     }
     protected override void ExitThreadCore() {
+        Trace("event=tray-exit");
         timer.Stop();
         timer.Dispose();
         if(menu!=null)menu.Close();

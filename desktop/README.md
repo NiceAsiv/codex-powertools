@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.10.3 · MIT
+Windows 商店版 Codex · v0.10.4 · MIT
 
 输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。窄窗口里会先省略速度单位，再把两组数字放到单独一行。
 
@@ -52,7 +52,8 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 在托盘开启「冷启动自动接管」，或安装时加 `-TakeOverNewWindows`。默认关闭。按 Ctrl+Q 后，助手会等你再点原来的白色图标。无需新建快捷方式，任务栏和开始菜单里的普通启动都适用。
 
-- 仅处理助手开始监测后新开的单个商店版普通窗口。进程启动后 30 秒内首次发现可见窗口，才开始检查键鼠活动。助手会连续两次核对进程和窗口。窗口尚未就绪时短暂重试，出现新输入、自定义启动参数或多个实例时跳过。已带 PowerTools 参数的窗口直接连接。
+- 仅处理助手开始监测后新开的单个商店版窗口。首次发现可见窗口须在进程启动后 30 秒内。可识别商店更新后的 `--codex-update-attempt=<UUID>` 标记。自定义配置目录、未知参数和多个实例会跳过。已带 PowerTools 参数的窗口直接连接。
+- 检查商店版本和运行环境期间若有桌面输入，最多等 5 秒，让桌面连续空闲 2 秒。同时检查新进程启动后会话文件是否有写入，只查修改时间。检测到写入或无法确认时跳过。准备结束后，助手会连续两次核对进程、窗口和输入，此后有新输入就停止接管。
 - 助手先请求正常关闭，再用同一商店应用标识重开一次。窗口可能短暂消失。等待期间请先别移动鼠标或打字。7.5 秒后若进程仍在，助手会复核进程、启动时间、路径、用户会话和开关。仅在窗口已隐藏且没有新输入时，才可能强制结束该主进程一次。**未保存的内容可能丢失**。
 - 暂停自动连接或关闭本项可以取消等待中的强退。遇到其他窗口或输入时会停止接管，普通窗口可能已缩到后台。再次点击原图标即可返回，保存工作后可按 Ctrl+Q 退出再试。
 
@@ -82,7 +83,16 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 
 助手每次启动都读取商店应用清单。更新期间清单和实际进程不一致时会短暂重试。找不到兼容的运行环境时保留当前窗口。
 
-可在 `%LOCALAPPDATA%\CodexPowerTools\launch.log` 查看最近的启动决策。`probe=fresh` 表示发现新窗口，`probe=existing` 表示窗口早于助手启动。`blocked=new-input` 表示窗口出现后检测到了键鼠活动，`blocked=still-visible` 表示超时后窗口仍可见。日志满 64 KiB 后从头记录，不保存按键、鼠标轨迹、聊天或命令行。
+### 排查启动
+
+在 `%LOCALAPPDATA%\CodexPowerTools\launch.log` 按 `run=` 查找同一次启动。时间为 UTC，`ms` 是当前组件运行毫秒数。约 512 KiB 时轮换，保留上一份 `launch.previous.log`。记录只在本机保存，不记录按键、鼠标坐标、聊天、完整命令行、端口、调试链接或更新标记的值。
+
+| 来源 | 重点字段 |
+| --- | --- |
+| `src=tray` | `event=launch` 中的进程编号、窗口发现耗时和开关。`candidate=False` 表示未请求冷启动接管。 |
+| `src=launcher` | `probe=existing` 表示助手启动前已有窗口。`modes=store-update` 表示识别到更新标记。`event=defer` 表示等待输入稳定。`event=guard-armed` 后不再重置输入检查。 |
+| `src=launcher` | `blocked=` 显示停止原因。`new-input` 为检测到新输入，`still-visible` 为超时后窗口仍可见。`activated=` 和 `attached=` 分别显示商店返回的进程和实际连接的进程。`event=port` 记录本机连接检查结果。 |
+| `src=renderer` | `event=targets` 显示匹配的页面数。`event=mount` 分别记录侧栏、输入框、可见性和暂停状态。`event=retry` 显示失败阶段。 |
 
 ## 本地数据
 

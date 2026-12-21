@@ -273,9 +273,13 @@ try {
  // Keep one host-side refresh function alive across multiple real, offline
  // renderer lifetimes. Use the demo DOM without its normal auto-mount script.
  const worker=fs.readFileSync('dist/main.mjs','utf8')
- const refresh=runInNewContext(worker.slice(worker.indexOf('async function refresh('),worker.indexOf('async function tick('))+'\nrefresh',{
+ const trace=[],states=[]
+ const fragment=worker.slice(worker.indexOf("let prevStatus="),worker.indexOf("async function tick("))
+   .replaceAll('import.meta.url',JSON.stringify(import.meta.url))
+ const refresh=runInNewContext(fragment+'\nrefresh',{
    source:fs.readFileSync('dist/renderer.js','utf8'), fonts:fs.readFileSync('dist/fonts.json','utf8'),
-   smoke:false,reportMount:()=>{},deliver:()=>{},locate:()=>null
+   smoke:false,failures:0,phase:'test',lastMount:'',trace:message=>trace.push(message),
+   process:{argv:[]},fs:{writeFileSync:(_,state)=>states.push(state)},URL,deliver:()=>{},locate:()=>null
  })
  const html=fs.readFileSync('Preview.html','utf8').split('<script>')[0]
  for(let i=0;i<3;i++){
@@ -290,6 +294,10 @@ try {
    assert.equal(await view.locator('[data-powertools-slot]').count(),1)
    await view.close()
  }
- console.log('OK: 3 offline window lifetimes, one sidebar entry and composer per window')
+ assert.equal(trace.filter(s=>s==='event=install-ui').length,3)
+ assert.ok(trace.some(s=>s.startsWith('event=mount state=sidebar-ready sidebar=true composer=true')))
+ assert.ok(states.includes('sidebar-ready'))
+ assert.ok(!trace.some(s=>/conversation|secret|\\|:\/\//i.test(s)))
+ console.log('OK: 3 offline window lifetimes, sidebar and composer, local mount trace without content')
  console.log('OK: inline dashboard, sidebar bounds, light/dark, chart, pin, close, switch, remote, 5 widths, no network, cleanup')
 }finally{await browser.close()}

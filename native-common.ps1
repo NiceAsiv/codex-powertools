@@ -24,11 +24,28 @@ function Get-PTRuntime($app){
  }
  throw '未发现兼容运行时。请先更新 Codex 客户端。'
 }
-function Get-PTLaunchKind($app,$line){
+function Get-PTLaunchKind($app,$line,[switch]$Describe){
  if(!$line){return 'ignore'}
  $pattern='^\s*(?:"'+[regex]::Escape($app.Exe)+'"|'+[regex]::Escape($app.Exe)+')(?=\s|$)'
  if($line -notmatch $pattern){return 'ignore'}
  $tail=($line -replace $pattern,'').Trim()
+ # The Windows Store updater consumes this one UUID at startup. Never strip
+ # arbitrary switches, paths, alternate profiles or protocol arguments.
+ $update='--codex-update-attempt=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+ if($tail -match "^$update`$"){if($Describe){return 'store-update'};return 'plain'}
+ if($tail -match ("^"+[regex]::Escape($ptFlags)+"\s+"+$update+'$')){
+   if($Describe){return 'enhanced-update'}
+   return 'enhanced'
+ }
+ if($Describe){
+   if(!$tail){return 'no-args'}
+   if($tail -eq $ptFlags){return 'managed'}
+   if($tail -match '(?:^|\s)--user-data-dir(?:=|\s)'){return 'custom-profile'}
+   if($tail -match '(?:^|\s)--remote-debugging-'){return 'other-debug'}
+   if($tail -match '(?:^|\s)--codex-update-attempt'){return 'other-update'}
+   if($tail -match '://'){return 'protocol'}
+   return 'unknown-arguments'
+ }
  if(!$tail){return 'plain'}
  if($tail -eq $ptFlags){return 'enhanced'}
  return 'ignore'
@@ -41,17 +58,22 @@ function Get-PTPortFiles($app){
  }
 }
 function Get-PTPort($app,$owner){
+ $script:ptPortStatus='no-port-file'
  foreach($path in (Get-PTPortFiles $app)){
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){continue}
   try{
+   $script:ptPortStatus='invalid-record'
    $lines=@(Get-Content -LiteralPath $path -TotalCount 2 -ErrorAction Stop)
    if($lines.Count -ne 2){continue}
    if($lines[0] -notmatch '^\d{1,5}$' -or $lines[1] -notmatch '^/devtools/browser/[\da-f-]+$'){continue}
    $port=[int]$lines[0]
    if($port -lt 1 -or $port -gt 65535){continue}
+   $script:ptPortStatus='no-matching-listener'
    if(!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -State Listen -LocalPort $port -OwningProcess $owner -ErrorAction SilentlyContinue)){continue}
+   $script:ptPortStatus='endpoint-unavailable'
    $info=Invoke-RestMethod "http://127.0.0.1:$port/json/version" -MaximumRedirection 0 -TimeoutSec 2 -ErrorAction Stop
-   if($info.webSocketDebuggerUrl -eq "ws://127.0.0.1:$port$($lines[1])"){return $port}
+   $script:ptPortStatus='identity-mismatch'
+   if($info.webSocketDebuggerUrl -eq "ws://127.0.0.1:$port$($lines[1])"){$script:ptPortStatus='verified';return $port}
   }catch{}
  }
 }
@@ -79,7 +101,7 @@ function Get-PTInstances($app,[switch]$IncludeOther){
   if($_.ExecutablePath -eq $app.Exe){
    $kind=Get-PTLaunchKind $app $_.CommandLine
    if($IncludeOther -and $kind -eq 'ignore' -and $_.CommandLine -notmatch '(?:^|\s)--type='){$kind='other'}
-   if($kind -ne 'ignore'){[pscustomobject]@{Kind=$kind;Owner=$_.ProcessId}}
+   if($kind -ne 'ignore'){[pscustomobject]@{Kind=$kind;Owner=$_.ProcessId;Mode=(Get-PTLaunchKind $app $_.CommandLine -Describe)}}
   }
  }
 }

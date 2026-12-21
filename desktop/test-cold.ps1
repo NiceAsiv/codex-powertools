@@ -72,6 +72,8 @@ class SampleWindow : Form {
 param([int]$ResumeOwner,[long]$Born,[string]$Probe,[int]$WatchOwner,[uint32]$InputTick)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\start.ps1" @PSBoundParameters
+$env:CODEX_HOME=$PSScriptRoot
+$null=New-Item -ItemType Directory -Path "$PSScriptRoot\sessions"
 $script:fixture=[pscustomobject]@{Exe="$PSScriptRoot\WindowFixture.exe";AppId='test.invalid';Version='fixture'}
 $window=Get-Process -Id $ResumeOwner
 if($window.Path -ne $fixture.Exe -or $window.StartTime.ToUniversalTime().Ticks -ne $Born){throw 'Unexpected window'}
@@ -104,6 +106,9 @@ if(!(Test-Path -LiteralPath "$PSScriptRoot\attached.pid") -or
   & powershell.exe -NoProfile -NonInteractive -File "$dir\run.ps1" @params
   $rc=$LASTEXITCODE
   $trace=Get-Content "$dir\launch.log" -Raw
+  if($trace -notmatch 'run=[0-9a-f]{12} src=launcher ms=\d+' -or
+     $trace -notmatch 'event=guard-armed' -or $trace -notmatch 'event=input-check' -or
+     $trace -match 'InputTick|user-data-dir|--remote|[A-Z]:\\|[a-z]+://'){throw 'Launch trace missing or includes private data'}
   $expected=if($StayResident){'exit=timeout ended=True'}else{'exit=normal'}
   if($rc -or $trace -notmatch $expected -or $trace -notmatch 'attached=999991' -or
      ([regex]::Matches($trace,'close-request=True')).Count -ne 1 -or

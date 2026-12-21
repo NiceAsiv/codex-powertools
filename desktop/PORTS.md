@@ -1,6 +1,6 @@
 # 从 Agy 和 Codex++ 到 Codex PowerTools
 
-对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.10.3 中的对应入口。两款原工具都不需要运行。
+对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.10.4 中的对应入口。两款原工具都不需要运行。
 
 ## 在哪里找
 

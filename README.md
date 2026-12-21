@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>模型名旁边看上下文和速度，侧栏里查用量、额度和请求明细。</p>
-  <p>v0.10.3 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.10.4 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 

@@ -18,6 +18,21 @@ if(smoke && (!process.argv.includes('--once') ||
 }
 const backend=createBackend()
 const managed=process.argv.includes('--managed')
+const runId=managed && /^[0-9a-f]{12}$/.test(process.argv[4]||'')?process.argv[4]:null
+const started=Date.now()
+const traceFile=new URL('./launch.log',import.meta.url)
+let phase='init',lastMount='',lastTargets=-1,stop='completed'
+function trace(message){
+  if(!runId)return
+  try{
+    if(fs.existsSync(traceFile)&&fs.statSync(traceFile).size>=524288){
+      fs.copyFileSync(traceFile,new URL('./launch.previous.log',import.meta.url))
+      fs.truncateSync(traceFile)
+    }
+    fs.appendFileSync(traceFile,`${new Date().toISOString()} run=${runId} src=renderer ms=${Date.now()-started} ${message}\r\n`)
+  }catch{}
+}
+trace('event=start')
 const history=createHistory(managed?fileURLToPath(new URL('./cache/',import.meta.url)):null)
 const jobs=new Map()
 let wake=false
@@ -39,12 +54,17 @@ let prevStatus=''
 function reportMount(page){
   if(smoke||process.argv.includes('--once'))return
   const state=page?.sidebar?'sidebar-ready':page?.composer?'composer-ready':'waiting-for-sidebar'
+  const detail=`state=${state} sidebar=${!!page?.sidebar} composer=${!!page?.composer} hidden=${!!page?.hidden} paused=${!!page?.paused}`
+  if(detail!==lastMount){trace('event=mount '+detail);lastMount=detail}
   if(state===prevStatus)return
   try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
 }
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.version==="0.10.3" && globalThis.__codexPowerTools.uiRevision===6 ? globalThis.__codexPowerTools.probe() : null')
+  phase='probe'
+  let page=await run('globalThis.__codexPowerTools?.version==="0.10.4" && globalThis.__codexPowerTools.uiRevision===6 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
+    phase='mount'
+    if(!failures)trace('event=install-ui')
     await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
   }
@@ -67,11 +87,12 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.10.3' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.10.4' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
   reportMount(page)
+  phase='sync'
   if(page.hidden)return
   await deliver(run,'history',page.report,()=>history(page.id,page.known))
   await deliver(run,'pricing',page.price,()=>fetchRates())
@@ -92,9 +113,15 @@ async function refresh(run){
   await run(`globalThis.__codexPowerTools.receive(...${JSON.stringify(args)})`)
 }
 async function tick(){
+  phase='list'
   const targets=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(3000)})).json()
-  const tab=desktopPages(targets)[0]
-  if(!tab)return
+  const tabs=desktopPages(targets),tab=tabs[0]
+  if(tabs.length!==lastTargets){trace('event=targets eligible='+tabs.length);lastTargets=tabs.length}
+  if(!tab){
+    if(prevStatus && prevStatus!=='waiting-for-sidebar')reportMount(null)
+    return
+  }
+  phase='connect'
   const ws=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+tab.id)
   const timer=setTimeout(()=>ws.close(),15000)
   try{
@@ -118,11 +145,14 @@ let failures=0
 const generation=managed?read('launcher.enabled'):null
 do {
   if(managed){
-    try{if(read('launcher.enabled')!==generation)break}catch{break}
+    try{if(read('launcher.enabled')!==generation){stop='upgraded';break}}catch{stop='disabled';break}
   }
-  try{await tick();failures=0}
+  try{await tick();if(failures)trace('event=recovered');failures=0}
   catch(e){
-    if(e.cause?.code==='ECONNREFUSED' || ++failures>15)break
+    failures++
+    const refused=e.cause?.code==='ECONNREFUSED'
+    if(failures===1||failures%4===0||refused)trace(`event=retry phase=${phase} count=${failures} refused=${refused}`)
+    if(refused || failures>15){stop=refused?'client-offline':'retry-limit';break}
     console.error('PowerTools: retrying local desktop connection.')
   }
   if(process.argv.includes('--once')||confirmed)break
@@ -132,4 +162,5 @@ do {
   if(failures||!pending.length)await delay(1400)
   else {await Promise.race([delay(1400),...pending]);wake=false}
 }while(true)
+trace('event=stop reason='+stop)
 process.exit(process.argv.includes('--check-renderer')&&!confirmed?1:0)
