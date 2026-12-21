@@ -3,7 +3,7 @@
 $app=Get-PTApp
 $runtime=Get-PTRuntime $app
 $shortcut=Get-PTShortcut $ptLink $ptRoot
-$files='main.mjs','stats.mjs','widget.js','package.json','LICENSE','README.md','CHANGELOG.md','install.cmd','install.ps1','uninstall.cmd','uninstall.ps1','native-common.ps1','start.ps1','start-isolated.ps1','update.ps1','ui\management.js','ui\panel.js','lib\tokenizer.mjs'
+$files='main.mjs','stats.mjs','widget.js','package.json','LICENSE','README.md','CHANGELOG.md','install.cmd','install.ps1','uninstall.cmd','uninstall.ps1','native-common.ps1','start.ps1','start-isolated.ps1','update.ps1','ui\management.js','ui\panel.js','lib\tokenizer.mjs','lib\lmfpd.mjs'
 foreach($file in $files){if(!(Test-Path -LiteralPath "$PSScriptRoot\$file")){throw "Missing $file"}}
 if(Test-Path -LiteralPath $ptRoot){
  if(((Get-Item -LiteralPath $ptRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) -or (Get-Content -LiteralPath "$ptRoot\package.json" -Raw|ConvertFrom-Json).name -ne 'codex-powertools'){throw '安装目录已被占用'}

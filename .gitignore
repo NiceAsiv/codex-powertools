@@ -10,3 +10,6 @@ ALIGNMENT.md
 .env*
 lib/tokenizer.mjs
 lib/LICENSE-tokenizer
+
+lib/lmfpd.mjs
+lib/LICENSE-lmfpd

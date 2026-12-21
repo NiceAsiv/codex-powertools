@@ -11,6 +11,7 @@ import theme from './tokens.css'
 import {rateFor,codexCost} from '../lib/cost.mjs'
 import symbols from './icons.json'
 import {style as menuCSS,kT,lT,mT,nT} from './menu.jsx'
+import {Dubias} from "./dubias.jsx"
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import * as Dashboard from '../lib/dashboard.mjs'
@@ -44,12 +45,12 @@ function App({data,page,prices,filter}){
  env.options=()=>({language:"zh-CN",overviewRange:initial.preset||"today"});env.change=({overviewRange:v})=>action("range",v);configure(env,data.quota,()=>action("refresh",0));const cap=env.capabilities();env.capabilities=()=>({...cap,models:(data.catalog||[]).flatMap(m=>m.efforts.map(e=>({modelId:m.model+" ("+e+")"})))});const [,force]=R.useReducer(n=>n+1,0);env.redraw=force;
  R.useEffect(()=>{document.addEventListener('pt-preferences',force);return ()=>document.removeEventListener('pt-preferences',force)},[])
  const options=prefs()
- const tab=['overview','requests','errors','quota','pricing','settings'][page]
+ const tab=['overview','requests','errors','quota','pricing','settings','dubias'][page]
  return <><style>{css+tipCSS+theme+menuCSS+accountCSS+basePlanCSS+planCSS}</style><div className="pt-page" data-motion={options.motion} style={options.systemFont?{"--font-sans":"system-ui",fontFamily:"system-ui"}:{}} data-page-tab={tab} data-sticky-filter={page<3?'true':undefined}>
  <div className="pt-header-wrap" data-testid="agy-management-header"><header className="pt-header"><h1><span className="pt-heading-icon">{icon('tune',18)}</span>Powertools</h1><div className="pt-toolbar">
- <Tabs testId="agy-page-tabs" value={String(page)} onChange={v=>action('page',v)} items={['概览','请求事件','错误事件','账号与额度','价格','设置'].map((v,i)=>[String(i),v])}/>
+ <Tabs testId="agy-page-tabs" value={String(page)} onChange={v=>action('page',v)} items={['概览','请求事件','错误事件','账号与额度','价格','设置','模型检测'].map((v,i)=>[String(i),v]).sort((a,b)=>Number(a[0]==='5')-Number(b[0]==='5'))}/>
  <Refresh testId="agy-refresh-dashboard" onClick={()=>action('refresh',0)}/><button title="关闭" onClick={()=>action('close',0)}>{icon('close',18)}</button></div></header></div>
- <div className="pt-content" key={tab} onScroll={e=>e.currentTarget.closest('.pt-page').toggleAttribute('data-scrolled',e.currentTarget.scrollTop>2)}><div className="pt-body" data-wide={page===1||page===2?tab:undefined}>{page===3?<Quotas/>:page===4?<Pricing dashboard={dash}/>:page>2?<Extra {...{data,dash,page,action,prices,Pricing,QuotaBurnCard,Select}}/>:page===0?<Overview dashboard={dash} onDrillDown={f=>action('drill',f)}/>:<EventTable dashboard={dash} errors={page===2} initialFilter={filter}/>}</div></div></div></>
+ <div className="pt-content" key={tab} onScroll={e=>e.currentTarget.closest('.pt-page').toggleAttribute('data-scrolled',e.currentTarget.scrollTop>2)}><div className="pt-body" data-wide={page===1||page===2?tab:undefined}>{page===6?<Dubias/>:page===3?<Quotas/>:page===4?<Pricing dashboard={dash}/>:page>2?<Extra {...{data,dash,page,action,prices,Pricing,QuotaBurnCard,Select}}/>:page===0?<Overview dashboard={dash} onDrillDown={f=>action('drill',f)}/>:<EventTable dashboard={dash} errors={page===2} initialFilter={filter}/>}</div></div></div></>
 }
 const update=p=>root.render(<App {...p}/>)
 update(initial)

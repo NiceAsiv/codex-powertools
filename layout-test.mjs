@@ -9,7 +9,7 @@ await p.setContent('<div id="app" style="height:840px"></div>')
 await p.addScriptTag({path:'ui/management.js'})
 for(const mode of ['light','dark']){
  await p.evaluate(async mode=>{document.documentElement.style.colorScheme=mode;await document.fonts.ready},mode)
- for(const page of [0,1,2,3,4,5]){
+ for(const page of [0,1,2,3,4,5,6]){
  await p.evaluate(page=>{
  const n=document.querySelector('#app')
  const root=n.shadowRoot||n.attachShadow({mode:'open'})
@@ -20,6 +20,14 @@ for(const mode of ['light','dark']){
  const body=p.locator('.pt-page')
  await body.waitFor({timeout:3000})
  if(page===1)assert.equal(await p.locator('.pt-model-cell .pt-routing-tag').filter({hasText:'Fast'}).locator('svg').count(),1)
+ if(page===6){
+ const send=job=>p.evaluate(job=>window.__ptDubiasReceive({id:'thread',t:{model:'gpt-6.3-astra'},job}),job)
+ await send({})
+ await p.getByText('一键检测').click()
+ assert.equal(await p.evaluate(()=>window.__ptDubiasCommand().action),'start')
+ await send({status:'检测完成',result:{decision:'scored',used:3,date:'2026-01-01',results:[{display_name:'Example',model:'example',score:1,probability:.9}]}})
+ await p.getByText(/90.0%/).first().waitFor({timeout:2000})
+ }
  const styles=sel=>p.locator(sel).first().evaluate(e=>{const s=getComputedStyle(e);return [s.fontSize,s.fontWeight,s.lineHeight,s.padding,e.getBoundingClientRect().height]})
  assert.deepEqual((await styles('.pt-page')).slice(0,3),['14px','350','20px'])
  assert.equal((await styles('.pt-tab'))[4],26)
@@ -52,5 +60,5 @@ for(const mode of ['light','dark']){
  }
 }
 assert.deepEqual(errors,[])
-console.log('All six tabs passed in both themes')
+console.log('All seven tabs passed in both themes')
 }finally{await browser.close()}

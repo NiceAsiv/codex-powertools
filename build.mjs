@@ -40,3 +40,6 @@ await build({stdin:{contents:source,resolveDir:'ui',loader:'jsx'},bundle:true,mi
 // Ship the local vocabulary with the release. No tokenizer service or npm install at runtime.
 await build({stdin:{contents:"export {countTokens,setMergeCacheSize} from 'gpt-tokenizer/encoding/o200k_base'",resolveDir:process.cwd()},platform:'node',format:'esm',bundle:true,minify:true,outfile:'lib/tokenizer.mjs',legalComments:'inline'})
 fs.copyFileSync('node_modules/gpt-tokenizer/LICENSE','lib/LICENSE-tokenizer')
+
+fs.copyFileSync('node_modules/lmfpd-sdk/index.js','lib/lmfpd.mjs')
+fs.copyFileSync('node_modules/lmfpd-sdk/LICENSE','lib/LICENSE-lmfpd')
