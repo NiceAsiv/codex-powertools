@@ -23,8 +23,11 @@ for(const p of ['backend','licenses'])for(const f of fs.readdirSync(p))copy(p+'/
 for(const name of ['tokenizer.mjs','context.mjs'])copy('../lib/'+name,'backend/'+name)
 copy('../lib/LICENSE-tokenizer','licenses/LICENSE-tokenizer')
 copy('native.mjs','main.mjs')
-for(const name of ['native-common.ps1','start.ps1','install.cmd','uninstall.cmd','uninstall.ps1','LICENSE'])copy('../'+name,name)
-copy('install.ps1','install.ps1')
+copy('assets/tray.ico','tray.ico')
+for(const name of ['native-common.ps1','install.cmd','uninstall.cmd','LICENSE'])copy('../'+name,name)
+for(const name of ['install.ps1','uninstall.ps1','start.ps1','tray.cs']){
+  fs.writeFileSync('dist/'+name,'\ufeff'+read(name).replace(/^\ufeff/,''))
+}
 copy('README.md','README.md')
-fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.7.0',variant:'desktop',license:'MIT',type:'module'},null,2))
-console.log('Built codex-powertools desktop 0.7.0 in desktop/dist')
+fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.8.0',variant:'desktop',license:'MIT',type:'module'},null,2))
+console.log('Built codex-powertools desktop 0.8.0 in desktop/dist')

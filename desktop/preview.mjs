@@ -20,7 +20,22 @@ footer{padding:16px;border-radius:24px;border:1px solid #e1e3e7;background:white
 .send{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#151617;color:white}
 .send svg{width:17px;height:17px}
 @media(max-width:440px){.tools>svg,.model span{display:none}.flex{gap:5px}.model{font-size:12px}.tip{font-size:11px}}
-</style><header><div data-sidebar-nav-list style="display:flex;align-items:center;gap:14px"><button data-sidebar-destination="builtin:skills" style="border:0;background:none;white-space:nowrap;color:#606162">插件</button></div><span>本地预览 · 示例数据</span></header>
+header{height:42px;padding:0 18px;border-bottom:1px solid #e7e8eb}
+header span{font:400 12px/16px "PowerTools Inter","PowerTools Noto SC",sans-serif}
+aside{padding:18px 12px;position:fixed;inset:42px auto 0 0;width:210px;background:#f3f4f6}
+aside button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;border-radius:10px;display:flex;align-items:center;gap:9px;padding:0 9px;height:36px}
+aside svg{width:17px;height:17px}
+aside [aria-current]{background:white;--nav-item-height:36px}
+aside button:hover{background:white}
+@media(min-width:960px){main{left:calc(50% + 105px);width:min(860px,calc(100% - 270px))}}
+@media(max-width:959px){aside{position:static;display:flex;width:max-content;gap:8px;padding:5px;background:white}aside button:not([data-powertools-entry]){display:none}}
+body.dark{background:#1b1b1e;color:#f3f3f4}body.dark aside{background:#171719}body.dark aside button:hover,body.dark aside [aria-current],body.dark footer{background:#29292c}body.dark header{border-color:#39393c}
+</style><header data-app-shell-titlebar-content><b>Codex</b><span>本地预览 · 示例数据</span></header>
+<aside data-sidebar-nav-list>
+<button>${icon('plus')}新聊天</button>
+<button>${icon('clock')}自动化</button>
+<button data-sidebar-destination="builtin:skills">${icon('squares-four')}插件</button>
+</aside>
 <main data-codex-composer-root data-composer-placement="thread" data-above-composer-conversation-id="019bfe00-0000-7000-8000-010000000001"><p class="tip">悬停查看上下文或速度，单击固定卡片</p>
 <footer><div class="placeholder">向 Codex 发送消息</div>
 <div class="controls" data-composer-footer-responsive><div class="flex"><div class="left">${icon('plus')}</div>

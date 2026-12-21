@@ -6,15 +6,51 @@ import createBackend,{locate,stats} from './backend/main.mjs'
 const read=name=>fs.readFileSync(new URL(name,import.meta.url),'utf8')
 const source=read('./renderer.js'),fonts=read('./fonts.json')
 const port=Number(process.argv[2])
-if(!Number.isInteger(port)||port<1||port>65535)throw Error('Use the Codex PowerTools shortcut')
+if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid local Codex port')
+const smoke=process.argv.includes('--check-renderer')
+if(smoke && (!process.argv.includes('--once') ||
+    !/[\\/]codex-powertools-test-[a-f0-9]{32}[\\/]codex-home$/i.test(process.env.CODEX_HOME||''))){
+  throw Error('Run the UI smoke test with a disposable profile only')
+}
 const backend=createBackend()
-let lastId,lastRevision,lastStats
+let lastId,lastRevision,lastStats,confirmed=false
+let prevStatus=''
+function reportMount(page){
+  if(smoke||process.argv.includes('--once'))return
+  const state=page?.sidebar?'sidebar-ready':'waiting-for-sidebar'
+  if(state===prevStatus)return
+  try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
+}
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.probe()')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.8.0" && globalThis.__codexPowerTools.uiRevision===2 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
-    await run(`globalThis.__codexPowerTools=${source}(${fonts});void 0`)
+    await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
   }
+  if(smoke){
+    const report=await run(`(()=>{
+      const button=document.querySelector('[data-powertools-entry]')
+      const dashboard=()=>document.querySelector('[data-powertools-shell]')?.shadowRoot?.querySelector('.workspace')
+      const result={version:globalThis.__codexPowerTools.version,sidebar:!!button?.getClientRects().length,
+        composer:!!document.querySelector('[data-powertools-slot]'),nativeNav:!!document.querySelector('[data-sidebar-nav-list]'),
+        loaded:document.readyState==='complete',hidden:document.hidden,buttons:document.querySelectorAll('button').length,
+        signIn:!button&&/登录|登入|sign in|log in/i.test(document.body.innerText),
+        opened:false,settings:false,closed:false}
+      if(!button||dashboard())return result
+      button.click()
+      const page=dashboard()
+      result.opened=!!page?.getClientRects().length
+      page?.querySelector('[data-tab=settings]')?.click()
+      result.settings=!!page?.querySelector('input[data-pref=speed]')
+      page?.querySelector('header button')?.click()
+      result.closed=!dashboard()
+      return result
+    })()`)
+    confirmed=report?.version==='0.8.0' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    console.log(JSON.stringify(report))
+    return
+  }
+  reportMount(page)
   if(!page?.id||page.hidden)return
   const id=page.id,file=locate(id)
   if(!file){
@@ -61,7 +97,7 @@ do {
     if(e.cause?.code==='ECONNREFUSED' || ++failures>15)break
     console.error('PowerTools: retrying local desktop connection.')
   }
-  if(process.argv.includes('--once'))break
+  if(process.argv.includes('--once')||confirmed)break
   await delay(1400)
 }while(true)
-process.exit(0)
+process.exit(process.argv.includes('--check-renderer')&&!confirmed?1:0)

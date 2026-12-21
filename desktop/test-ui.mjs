@@ -76,15 +76,22 @@ try {
    await page.keyboard.press('Escape')
  }
 
- await page.setViewportSize({width:1160,height:826})
+ await page.setViewportSize({width:1270,height:900})
  const entry=page.locator('[data-powertools-entry]')
  await entry.click()
- const dialog=page.locator('dialog[open]')
+ const dialog=page.locator('[data-codex-powertools=dashboard]')
  await dialog.waitFor()
  assert.ok((await dialog.innerText()).includes('gpt-5.4'))
  await page.waitForTimeout(180)
  const box=await dialog.boundingBox()
- await page.screenshot({path:'sidebar.png',clip:{x:box.x-2,y:box.y-2,width:box.width+4,height:box.height+4}})
+ assert.equal(box.x,210)
+ assert.equal(box.y,42)
+ assert.equal(await page.locator('dialog[open]').count(),0)
+ await page.screenshot({path:'sidebar.png'})
+ await page.evaluate(()=>{document.body.classList.add('dark');pt.probe()})
+ assert.equal(await dialog.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(29, 29, 31)')
+ await page.screenshot({path:'dark.png'})
+ await page.evaluate(()=>{document.body.classList.remove('dark');pt.probe()})
  for(const name of ['context','speed','settings']){
    await dialog.locator('[data-tab='+name+']').click()
    assert.equal(await dialog.locator('nav .selected').getAttribute('data-tab'),name)
@@ -106,5 +113,5 @@ try {
  assert.equal(await entry.count(),0)
  assert.equal(await c.count(),0)
  assert.deepEqual(errors,[])
- console.log('OK: interaction, chart, pin, close, switch, remote, 5 widths, no network, cleanup')
+ console.log('OK: inline dashboard, sidebar bounds, light/dark, chart, pin, close, switch, remote, 5 widths, no network, cleanup')
 }finally{await browser.close()}

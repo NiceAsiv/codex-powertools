@@ -1,0 +1,17 @@
+$ErrorActionPreference='Stop'
+. "$PSScriptRoot\native-common.ps1"
+$login=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex PowerTools.lnk'
+$ws=New-Object -ComObject WScript.Shell
+if(Test-Path -LiteralPath $login){
+  $s=$ws.CreateShortcut($login)
+  if($s.Description -eq 'Codex PowerTools (codex-powertools-tray)' -and $s.TargetPath -eq "$ptRoot\PowerTools.Tray.exe"){
+    Remove-Item -LiteralPath $login
+  }
+}
+if(Test-Path -LiteralPath $ptLink){
+  $s=$ws.CreateShortcut($ptLink)
+  if($s.Description -eq $ptDescription -and $s.TargetPath -eq (Get-PTPowerShell) -and
+    $s.Arguments.EndsWith(('"' + (Join-Path $ptRoot 'start.ps1') + '"'))){Remove-Item -LiteralPath $ptLink}
+}
+if(Test-Path -LiteralPath "$ptRoot\launcher.enabled"){Remove-Item -LiteralPath "$ptRoot\launcher.enabled"}
+Write-Output "已关闭 PowerTools 的自动启动。完全退出 Codex 后，可删除 $ptRoot 。"

@@ -21,6 +21,7 @@ let data=null,detail={},anchor,unmount,selected='',want=false
     ensureEntry()
     const current=readPage()
     if(current!==selected){
+      if(selected)modal?.close()
       for(const v of views)v.close()
       selected=current;data=null;detail={};want=false;update()
     }
@@ -61,7 +62,7 @@ let data=null,detail={},anchor,unmount,selected='',want=false
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
   return {
-    version:'0.7.0',receive,
+    version:'0.8.0',uiRevision:2,receive,
     probe(){sync();return {id:selected,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!entry?.isConnected}},
     dispose(){
       clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove()
