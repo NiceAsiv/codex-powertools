@@ -13,6 +13,40 @@ namespace PanelUI {
     using Microsoft.Win32;
     using Shape = System.Windows.Shapes.Path;
 
+    static class TrayLanguage {
+        internal static bool English() {
+            try {
+                var s=File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"ui-language.txt")).Trim();
+                if(s=="zh" || s=="en")return s=="en";
+            } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName!="zh";
+        }
+        internal static string Status(string state,bool english){
+            if(!english)return state;
+            switch(state){
+                case "等待新窗口":return "Waiting for Codex";
+                case "当前窗口未加载":return "Not connected";
+                case "正在连接":return "Connecting";
+                case "PowerTools 已加载":return "PowerTools is ready";
+                case "已暂停":return "Paused";
+                case "等待你按 Ctrl+Q 退出 Codex":return "Waiting for Ctrl+Q";
+                case "已跳过本次实例":return "Skipped this window";
+                case "已保留原版窗口":return "Original window kept";
+                case "已跳过无法确认的窗口":return "Unrecognized window skipped";
+                case "当前窗口状态已变化":return "Window state changed";
+                case "自动重启已达上限":return "Restart limit reached";
+                case "等待 Codex 侧栏":return "Waiting for sidebar";
+                case "正在处理登录启动冲突":return "Resolving startup conflict";
+                case "等待 Codex 会话空闲":return "Waiting for idle sessions";
+                case "正在切换新开的窗口":return "Reopening Codex";
+                case "输入框已连接":return "Composer connected";
+                case "等待退避重试":return "Waiting to retry";
+                case "等待本机调试端口":return "Waiting for local connection";
+                case "正在检查新窗口":return "Checking new window";
+                default:return "Please try again";
+            }
+        }
+    }
     sealed class Flyout : Window {
         readonly bool dark;
         readonly Brush fg, sub, line, tint, bg, green, hover, blue;
@@ -24,6 +58,10 @@ namespace PanelUI {
         readonly TextBlock status, explanation;
         readonly System.Windows.Shapes.Ellipse dot;
         readonly Button main, auto, arm, takeoverNow, skipInstance, login, conflict, watchNew;
+        readonly Button more,back,folder,quit;
+        public readonly bool English;
+        bool advanced,allowTakeover,allowSkip,allowConflict,allowArm;
+        string L(string zh,string en){return English?en:zh;}
         readonly TextBlock label;
         readonly Grid automatic, atLogin, takeover, newWindows;
         bool enabled;
@@ -81,6 +119,7 @@ namespace PanelUI {
             b.LostKeyboardFocus+=delegate{b.Background=b.IsMouseOver?hover:Brushes.Transparent;};
             b.Click+=delegate {
                 var command=id=="main"?primaryAction:id;
+                if(command=="more"||command=="back"){Page(command=="more");return;}
                 if(command!="auto" && command!="login" && command!="conflict" && command!="watchNew")Hide();
                 run(command);
             };
@@ -90,14 +129,15 @@ namespace PanelUI {
         void Rule() {
             items.Children.Add(new Border{Height=1,Background=line,Margin=new Thickness(10,6,10,6)});
         }
-        public Flyout(Action<string> command, bool? isDark=null) {
+        public Flyout(Action<string> command, bool? isDark=null, bool? english=null) {
+            English=english??TrayLanguage.English();
             run=command;
             dark=isDark??(Convert.ToInt32(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1))==0);
             bg=ColorOf(dark?"1C1D20":"FFFFFF");fg=ColorOf(dark?"F4F4F5":"151617");
             line=ColorOf(dark?"393B3E":"E6E7E9");tint=ColorOf(dark?"282A2D":"F6F7F8");
             hover=ColorOf(dark?"303235":"F0F1F3");green=ColorOf(dark?"85C7A4":"255E42");
             sub=ColorOf(dark?"B5B7BC":"606162");blue=ColorOf(dark?"83B4FA":"2865BE");
-            Width=320;SizeToContent=SizeToContent.Height;Title="Codex PowerTools";
+            Width=English?344:312;SizeToContent=SizeToContent.Height;Title="Codex PowerTools";
             WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;AllowsTransparency=true;
             Background=Brushes.Transparent;ShowInTaskbar=false;Topmost=true;
             UseLayoutRounding=true;TextOptions.SetTextFormattingMode(this,TextFormattingMode.Ideal);
@@ -111,7 +151,12 @@ namespace PanelUI {
             badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
             Add(header,badge,10);
             Add(header,Text("PowerTools",15,600,fg),46);
-            Add(header,Text("v0.10.7",12,400,sub),11,true);items.Children.Add(header);
+            string version = "v0.10.9";
+            try {
+                var info = File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cache","release.txt"));
+                if (info.Length == 3 && info[0] == version && System.Text.RegularExpressions.Regex.IsMatch(info[1],@"^v\d+\.\d+\.\d+$")) version = info[1];
+            } catch (Exception) { }
+            Add(header,Text(version,12,400,sub),11,true);items.Children.Add(header);
             card.Background=tint;card.CornerRadius=new CornerRadius(13);
             card.Margin=new Thickness(4,0,4,6);card.Padding=new Thickness(14,12,14,12);
             var content=new StackPanel();var headline=new Grid{Height=21};
@@ -121,50 +166,79 @@ namespace PanelUI {
             explanation=Text("",12,400,sub);explanation.Margin=new Thickness(0,5,0,0);
             explanation.TextWrapping=TextWrapping.Wrap;explanation.LineHeight=18;
             content.Children.Add(explanation);card.Child=content;items.Children.Add(card);
-            main=Row("arrow-clockwise","打开 Codex","main",out label);
+            main=Row("arrow-clockwise",L("打开 Codex","Open Codex"),"main",out label);
             TextBlock unused;
-            takeoverNow=Row("plug","立即接管当前窗口","takeoverNow",out unused);
-            skipInstance=Row("pause-circle","本次不接管","skipInstance",out unused);
-            Rule();
+            takeoverNow=Row("plug",L("立即接管当前窗口","Connect this window now"),"takeoverNow",out unused);
+            skipInstance=Row("pause-circle",L("本次不接管","Skip this window"),"skipInstance",out unused);
             automatic=Toggle();
-            auto=Row("lightning","自动连接已有窗口","auto",out unused,automatic);
+            auto=Row("lightning",L("自动连接","Auto-connect"),"auto",out unused,automatic);
+            auto.ToolTip=L("暂停后保留当前窗口和启动偏好。","Pause without changing this window or your startup preferences.");
+            more=Row("gear-six",L("启动选项","Startup options"),"more",out unused);
+            Add((Grid)more.Content,Glyph("arrow-line-right",sub,16),15,true);
+            back=Row("arrow-counter-clockwise",L("返回主菜单","Back to main menu"),"back",out unused);
             newWindows=Toggle();
-            watchNew=Row("plug","冷启动自动接管","watchNew",out unused,newWindows);
-            watchNew.ToolTip="从原图标打开。识别真实会话任务并在空闲时快速接管，忽略后台初始化，窗口重现时不强退并自动退避重试。";
+            watchNew=Row("plug",L("从原图标启动时接管","Connect on normal launch"),"watchNew",out unused,newWindows);
+            watchNew.ToolTip=L("新开的普通窗口会在空闲时重开。若关闭超时，可能结束已隐藏的进程，未保存的内容可能丢失。","Reopens new windows when idle. After a timeout the hidden process may be stopped and unsaved work lost.");
             atLogin=Toggle();
-            login=Row("desktop","登录时启动 ChatGPT","login",out unused,atLogin);
-            login.ToolTip="登录 Windows 时启动一次商店版。完全退出后不会自行重开。暂停自动连接时不启动。";
+            login=Row("desktop",L("登录时启动 ChatGPT","Launch ChatGPT at sign-in"),"login",out unused,atLogin);
+            login.ToolTip=L("登录 Windows 时启动一次。完全退出后不会自行重开。","Launch once at Windows sign-in. Quitting will not relaunch the app.");
             takeover=Toggle();
-            conflict=Row("shield-check","登录冲突时允许强退","conflict",out unused,takeover);
-            conflict.ToolTip="仅处理登录时启动的普通实例。关窗隐藏且会话空闲时才受保护结束一次。未保存的内容可能丢失。";
-            arm=Row("arrow-clockwise","下次退出后重开一次","arm",out unused);
+            conflict=Row("shield-check",L("登录冲突时允许强退","Allow forced exit at sign-in"),"conflict",out unused,takeover);
+            conflict.ToolTip=L("仅在登录冲突、窗口已隐藏且会话空闲时生效。未保存的内容可能丢失。","Only for a hidden, idle instance in a sign-in conflict. Unsaved work can be lost.");
+            arm=Row("arrow-clockwise",L("下次退出后重开一次","Reopen once after quitting"),"arm",out unused);
             Rule();
-            Row("folder-open","打开安装目录","folder",out unused);
-            Row("power","退出托盘助手","exit",out unused);
+            folder=Row("folder-open",L("打开安装目录","Open install folder"),"folder",out unused);
+            quit=Row("power",L("退出托盘助手","Quit PowerTools"),"exit",out unused);
             Deactivated+=delegate{Hide();};
             PreviewKeyDown+=delegate(object o,KeyEventArgs e){
-                if(e.Key==Key.Escape){Hide();e.Handled=true;}
+                if(e.Key==Key.Escape){if(advanced)Page(false);else Hide();e.Handled=true;}
                 if(e.Key==Key.Down||e.Key==Key.Up){
                     MoveFocus(new TraversalRequest(e.Key==Key.Down?FocusNavigationDirection.Next:FocusNavigationDirection.Previous));e.Handled=true;
                 }
             };
+            ResetPage();
+        }
+        static void Visible(UIElement e,bool yes){e.Visibility=yes?Visibility.Visible:Visibility.Collapsed;}
+        void LayoutRows(){
+            foreach(var b in new[]{main,auto,more,quit})Visible(b,!advanced);
+            Visible(takeoverNow,!advanced&&allowTakeover);
+            Visible(skipInstance,!advanced&&allowSkip);
+            foreach(var b in new[]{back,watchNew,login,folder})Visible(b,advanced);
+            Visible(arm,advanced&&allowArm);
+            Visible(conflict,advanced&&allowConflict);
+        }
+        public void ResetPage(){advanced=false;LayoutRows();}
+        void Page(bool next){
+            double bottom=Top+ActualHeight;
+            advanced=next;
+            LayoutRows();
+            UpdateLayout();
+            if(IsVisible){
+                var area=System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
+                var scale=PresentationSource.FromVisual(this).CompositionTarget.TransformFromDevice.M22;
+                Top=Math.Max(area.Top*scale+8,Math.Min(bottom,area.Bottom*scale-8)-ActualHeight);
+                (next?back:more).Focus();
+            }
+        }
+        void ToggleName(Button b,string name,bool on){
+            AutomationProperties.SetName(b,name+L("，",", ")+(on?L("开","on"):L("关","off")));
         }
         public void Refresh(string state,bool waiting,bool hasApp,bool attached,bool busy,bool watch,bool launchAtLogin,bool resolveLogin,bool cold,bool canTakeover=false,bool canSkipInstance=false) {
             enabled=watch;
-            string detail;string title=state;
-            if(waiting){title="等待你手动退出";detail="按 Ctrl+Q 完全退出后，商店版会重开一次。";}
-            else if(attached){title="已连接 Codex";detail=cold&&enabled?"Ctrl+Q 完全退出后，仍可从原图标打开。":"侧栏已就绪，可以查看当前对话用量。";}
-            else if(!enabled){title="已暂停自动连接";detail="当前窗口不受影响。";}
-            else if(state=="输入框已连接"){detail="展开 Codex 左侧导航，查看 PowerTools 入口。";}
-            else if(state=="正在处理登录启动冲突"){detail="正在等待普通实例退出。关闭下方的强退开关可取消兜底。";}
-            else if(state=="等待 Codex 会话空闲"){detail="检测到进行中的 Codex 任务，空闲后将自动接管。";}
-            else if(state=="等待退避重试"){detail="上次切换被中止，稍后空闲时自动重试，或手动立即接管。";}
-            else if(state=="已跳过本次实例"){detail="当前窗口不自动接管。按 Ctrl+Q 退出重开后自动恢复。";}
-            else if(state=="自动重启已达上限"){detail="近一小时重启次数已达上限，已停止自动重试以防循环。";}
-            else if(state=="正在切换新开的窗口"){detail="窗口将短暂隐藏并重新打开。检测到活动或窗口重现会中止。";}
-            else if(busy){detail="正在连接本机客户端，请稍候。";}
-            else if(hasApp){detail=canTakeover?"可点击「立即接管当前窗口」，或按 Ctrl+Q 退出重开。":"可选择下方操作，再按 Ctrl+Q 手动退出。";}
-            else{title="等待启动";detail=cold?"点击原来的 ChatGPT 图标即可。新窗口将自动切换。":launchAtLogin?"下次登录 Windows 时启动一次。也可在这里手动打开。":"从这里启动已安装的商店版并加载侧栏。";}
+            string detail;string title=TrayLanguage.Status(state,English);
+            if(waiting){title=L("等待你手动退出","Waiting for you to quit");detail=L("按 Ctrl+Q 完全退出后，商店版会重开一次。","Quit with Ctrl+Q to reopen the Store app once.");}
+            else if(attached){title=L("已连接 Codex","Connected to Codex");detail=!enabled?L("自动连接已暂停，当前窗口不受影响。","Auto-connect is paused for future windows."):cold?L("下次从原图标打开即可。","Use the original icon next time."):L("侧栏已就绪，可以查看对话用量。","View session usage in the sidebar.");}
+            else if(!enabled){title=L("已暂停自动连接","Auto-connect paused");detail=L("当前窗口不受影响。","This window stays connected.");}
+            else if(state=="输入框已连接"){detail=L("展开左侧导航查看 PowerTools。","Expand the sidebar to see PowerTools.");}
+            else if(state=="正在处理登录启动冲突"){detail=L("正在等待普通实例退出。可在启动选项中关闭强退。","Waiting for the app to exit. You can disable forced exit in Startup options.");}
+            else if(state=="等待 Codex 会话空闲"){detail=L("会话空闲后将自动连接。","Connection will resume when sessions are idle.");}
+            else if(state=="等待退避重试"){detail=L("上次切换中止，空闲时自动重试。","Retrying when idle after an interrupted switch.");}
+            else if(state=="已跳过本次实例"){detail=L("完全退出再打开后自动恢复。","Quit and reopen to resume auto-connect.");}
+            else if(state=="自动重启已达上限"){detail=L("本小时不再自动重试。","No more automatic retries this hour.");}
+            else if(state=="正在切换新开的窗口"){detail=L("窗口可能短暂隐藏并重新打开。","The window may briefly disappear and reopen.");}
+            else if(busy){detail=L("正在连接本机客户端。","Connecting to the desktop app.");}
+            else if(hasApp){detail=canTakeover?L("可立即连接，也可按 Ctrl+Q 退出后重开。","Connect now or quit with Ctrl+Q and reopen."):L("选择下方操作，再按 Ctrl+Q 退出。","Choose an action below, then quit with Ctrl+Q.");}
+            else{title=L("等待启动","Ready to launch");detail=cold?L("从原来的 ChatGPT 图标打开即可。","Open ChatGPT from the original icon."):launchAtLogin?L("下次登录 Windows 时启动一次。","Launch once at the next Windows sign-in."):L("从这里打开商店版并加载侧栏。","Open the Store app here to load the sidebar.");}
             status.Text=title;explanation.Text=detail;
             dot.Fill=attached?green:waiting||busy?blue:hasApp&&enabled?ColorOf(dark?"ECB86F":"AF711B"):sub;
             primaryAction=waiting?"cancel":attached?"show":hasApp?"arm":"open";
@@ -173,27 +247,28 @@ namespace PanelUI {
             var icon=Glyph(waiting?"x":attached?"app-window":hasApp?"arrow-clockwise":"arrow-square-out",fg,20);
             icon.HorizontalAlignment=HorizontalAlignment.Left;icon.Margin=new Thickness(10,0,0,0);
             glyphs.Children.Insert(0,icon);
-            label.Text=waiting?"取消本次重开":attached?"显示 Codex 窗口":hasApp?"下次退出后重开一次":"打开 Codex";
+            label.Text=waiting?L("取消本次重开","Cancel reopen"):attached?L("显示 Codex 窗口","Show Codex"):hasApp?L("下次退出后重开一次","Reopen once after quitting"):L("打开 Codex","Open Codex");
             main.IsEnabled=(!busy && (!hasApp || enabled))||attached||waiting;main.Opacity=main.IsEnabled?1:.48;
             AutomationProperties.SetName(main,label.Text);
-            takeoverNow.Visibility=(canTakeover && !waiting && !attached && !busy)?Visibility.Visible:Visibility.Collapsed;
-            skipInstance.Visibility=(canSkipInstance && !waiting && !attached && !busy)?Visibility.Visible:Visibility.Collapsed;
+            allowTakeover=canTakeover && !waiting && !attached && !busy;
+            allowSkip=canSkipInstance && !waiting && !attached && !busy;
             SetToggle(automatic,enabled);
             SetToggle(newWindows,cold);
             watchNew.IsEnabled=enabled;
             watchNew.Opacity=enabled?1:.48;
-            AutomationProperties.SetName(watchNew,"冷启动自动接管，"+(cold?"开":"关"));
+            ToggleName(watchNew,L("从原图标启动时接管","Connect on normal launch"),cold);
             SetToggle(atLogin,launchAtLogin);
             login.IsEnabled=enabled;
             login.Opacity=enabled?1:.48;
-            AutomationProperties.SetName(login,"登录时启动 ChatGPT，"+(launchAtLogin?"开":"关"));
-            conflict.Visibility=launchAtLogin?Visibility.Visible:Visibility.Collapsed;
+            ToggleName(login,L("登录时启动 ChatGPT","Launch ChatGPT at sign-in"),launchAtLogin);
+            allowConflict=launchAtLogin;
             conflict.IsEnabled=enabled;
             conflict.Opacity=enabled?1:.48;
             SetToggle(takeover,resolveLogin);
-            AutomationProperties.SetName(conflict,"登录冲突时允许强退，"+(resolveLogin?"开":"关"));
-            arm.Visibility=attached && enabled && !waiting ? Visibility.Visible : Visibility.Collapsed;
-            AutomationProperties.SetName(auto,"自动连接，"+(enabled?"开":"关"));
+            ToggleName(conflict,L("登录冲突时允许强退","Allow forced exit at sign-in"),resolveLogin);
+            allowArm=attached && enabled && !waiting;
+            ToggleName(auto,L("自动连接","Auto-connect"),enabled);
+            LayoutRows();
         }
         public void Pop(bool preview=false) {
             if(preview){Opacity=0;ShowActivated=false;Topmost=false;}
@@ -216,7 +291,13 @@ namespace PanelUI {
         bool keyboard;
         public void CheckMenu(){
             Pop(true);
-            foreach(var b in new[]{auto,watchNew,login,conflict,arm,main,takeoverNow,skipInstance})if(b.Visibility==Visibility.Visible)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(watchNew.Visibility==Visibility.Visible||auto.Visibility!=Visibility.Visible)throw new InvalidOperationException("Tray home");
+            auto.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if(auto.Visibility==Visibility.Visible||watchNew.Visibility!=Visibility.Visible)throw new InvalidOperationException("Startup options");
+            foreach(var b in new[]{watchNew,login,conflict,arm})if(b.Visibility==Visibility.Visible)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            main.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Hide();
         }
         public void Snapshot(string file) {

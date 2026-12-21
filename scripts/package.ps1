@@ -13,6 +13,8 @@ node desktop/build.mjs
 if($LASTEXITCODE){throw 'Desktop build failed'}
 node desktop/test-log.mjs
 if($LASTEXITCODE){throw 'Desktop usage tests failed'}
+node desktop/test-detection.mjs
+if($LASTEXITCODE){throw 'Desktop model detection tests failed'}
 $source=(Resolve-Path -LiteralPath desktop/dist).Path
 $pkg=Get-Content -LiteralPath "$source/package.json" -Raw | ConvertFrom-Json
 if($pkg.variant -ne 'desktop' -or $pkg.version -cne $version){throw 'Unexpected desktop package'}
@@ -20,7 +22,9 @@ if($pkg.variant -ne 'desktop' -or $pkg.version -cne $version){throw 'Unexpected 
 # Never include local caches, test captures, previous archives or launch logs.
 $files=@(
   'LICENSE','README.md','package.json','install.cmd','install.ps1','uninstall.cmd','uninstall.ps1',
-  'native-common.ps1','start.ps1','main.mjs','renderer.js','fonts.json',
+  'native-common.ps1','start.ps1','main.mjs','runtime.mjs','renderer.js','fonts.json',
+  'backend/updates.mjs','backend/release.mjs',
+  'backend/detection.mjs','backend/dubias.mjs','backend/lmfpd.mjs','licenses/LICENSE-lmfpd',
   'activation.cs','supervisor.cs','tray.cs','tray-build.ps1','tray-inter.ttf','tray.ico',
   'backend/analytics.mjs','backend/classify.mjs','backend/context.mjs','backend/main.mjs',
   'backend/pricing.mjs','backend/session-lines.mjs','backend/targets.mjs','backend/tokenizer.mjs',
@@ -57,6 +61,10 @@ try{
     }finally{$inputStream.Dispose()}
   }
 } finally {$archive.Dispose()}
+if($version -match '^\d+\.\d+\.\d+$' -and $version -notmatch '\.0\.0$'){
+  node desktop/test-updates.mjs $tmp
+  if($LASTEXITCODE){throw 'Desktop update tests failed'}
+}
 Move-Item -LiteralPath $tmp -Destination $zip -Force
 $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256","$hash  $filename"+[char]10,[Text.Encoding]::ASCII)

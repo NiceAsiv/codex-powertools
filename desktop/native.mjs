@@ -1,12 +1,14 @@
 // Standalone variant of lib/runtime.mjs. Use the upstream launcher-verified
 // loopback port, and only the Codex desktop renderer. No HTTP listener here.
 import fs from 'node:fs'
-import {fileURLToPath} from 'node:url'
+import path from 'node:path'
 import {fetchRates} from './backend/pricing.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 import createBackend,{locate,stats} from './backend/main.mjs'
 import {desktopPages} from './backend/targets.mjs'
 import {createHistory} from './backend/analytics.mjs'
+import {createDetection} from './backend/detection.mjs'
+export async function runDesktop(host){
 const read=name=>fs.readFileSync(new URL(name,import.meta.url),'utf8')
 const source=read('./renderer.js'),fonts=read('./fonts.json')
 const port=Number(process.argv[2])
@@ -17,23 +19,26 @@ if(smoke && (!process.argv.includes('--once') ||
   throw Error('Run the UI smoke test with a disposable profile only')
 }
 const backend=createBackend()
+const detection=createDetection()
+let trayLocale=''
 const managed=process.argv.includes('--managed')
 const runId=managed && /^[0-9a-f]{12}$/.test(process.argv[4]||'')?process.argv[4]:null
 const started=Date.now()
-const traceFile=new URL('./launch.log',import.meta.url)
+const traceFile=path.join(host.root,'launch.log')
 let phase='init',lastMount='',lastTargets=-1,stop='completed'
 function trace(message){
   if(!runId)return
   try{
     if(fs.existsSync(traceFile)&&fs.statSync(traceFile).size>=524288){
-      fs.copyFileSync(traceFile,new URL('./launch.previous.log',import.meta.url))
+      fs.copyFileSync(traceFile,path.join(host.root,'launch.previous.log'))
       fs.truncateSync(traceFile)
     }
     fs.appendFileSync(traceFile,`${new Date().toISOString()} run=${runId} src=renderer ms=${Date.now()-started} ${message}\r\n`)
   }catch{}
 }
-trace('event=start')
-const history=createHistory(managed?fileURLToPath(new URL('./cache/',import.meta.url)):null)
+host.log(trace)
+trace('event=start version=0.10.9')
+const history=createHistory(managed?path.join(host.root,'cache'):null)
 const jobs=new Map()
 let wake=false
 async function deliver(run,name,id,load){
@@ -57,11 +62,11 @@ function reportMount(page){
   const detail=`state=${state} sidebar=${!!page?.sidebar} composer=${!!page?.composer} hidden=${!!page?.hidden} paused=${!!page?.paused}`
   if(detail!==lastMount){trace('event=mount '+detail);lastMount=detail}
   if(state===prevStatus)return
-  try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
+  try{fs.writeFileSync(path.join(host.root,'launcher.status'),state);prevStatus=state}catch{}
 }
 async function refresh(run){
   phase='probe'
-  let page=await run('globalThis.__codexPowerTools?.version==="0.10.7" && globalThis.__codexPowerTools.uiRevision===7 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.10.9" && globalThis.__codexPowerTools.uiRevision===10 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     phase='mount'
     if(!failures)trace('event=install-ui')
@@ -87,12 +92,28 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.10.7' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.10.9' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
   reportMount(page)
   phase='sync'
+  if(managed&&['zh','en'].includes(page.locale)&&page.locale!==trayLocale){
+    try{
+      fs.writeFileSync(path.join(host.root,'ui-language.txt'),page.locale)
+      trayLocale=page.locale
+    }catch{}
+  }
+  if(detection.busy||page.detect){
+    const file=page.id?locate(page.id):null
+    const query=page.detect
+    const info=detection.read(page.id,file,query?.command,!page.paused&&(!page.hidden||detection.busy))
+    const json=JSON.stringify(info)
+    if(query&&query.seen!==json)await run(`globalThis.__codexPowerTools.detection(${json})`)
+    if(detection.busy&&page.updates)page.updates.busy=true
+  }
+  const swap=await host.sync(page,run,lastTargets===1)
+  if(swap)return swap
   if(page.hidden)return
   await deliver(run,'history',page.report,()=>history(page.id,page.known))
   await deliver(run,'pricing',page.price,()=>fetchRates())
@@ -139,16 +160,17 @@ async function tick(){
       }
       ws.send(JSON.stringify({id:++seq,method:'Runtime.evaluate',params:{expression,returnByValue:true}}))
     })}
-    await refresh(run)
+    return await refresh(run)
   }finally{clearTimeout(timer);ws.close()}
 }
 let failures=0
-const generation=managed?read('launcher.enabled'):null
+let swap
 do {
   if(managed){
-    try{if(read('launcher.enabled')!==generation){stop='upgraded';break}}catch{stop='disabled';break}
+    try{if(fs.readFileSync(path.join(host.root,'launcher.enabled'),'utf8')!==host.generation){stop='upgraded';break}}catch{stop='disabled';break}
   }
-  try{await tick();if(failures)trace('event=recovered');failures=0}
+  if(host.expired()){stop='mount-timeout';break}
+  try{swap=await tick();if(swap){stop='swap';break}if(failures)trace('event=recovered');failures=0}
   catch(e){
     failures++
     const refused=e.cause?.code==='ECONNREFUSED'
@@ -164,4 +186,7 @@ do {
   else {await Promise.race([delay(1400),...pending]);wake=false}
 }while(true)
 trace('event=stop reason='+stop)
-process.exit(process.argv.includes('--check-renderer')&&!confirmed?1:0)
+await detection.close()
+if(smoke&&!confirmed)process.exitCode=1
+return swap
+}

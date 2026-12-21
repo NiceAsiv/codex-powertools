@@ -48,35 +48,35 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
     }
     if(modal?.open&&!editing&&tab!=='settings'){
       if(tab==='prices'||!priceError)repaintWhenIdle()
-      if(manualRefresh)notice(priceError?'更新失败，继续使用上次价格':'已更新 OpenAI 官方单价')
+      if(manualRefresh)notice(priceError?tx('更新失败，继续使用上次价格'):tx('已更新 OpenAI 官方单价'))
     }
     manualRefresh=false
   }
   function pricePage(){
     const used=new Set(report.rows.filter(included).map(r=>r.model))
     const models=[...new Set([...used,...prices.keys(),...Object.keys(official.rates)])]
-    const head=`<div class="line filters"><div><b>每百万 Token 单价 (${editing?'USD':currencyCode()})</b><small class="sync-info ${priceError?'bad':''}">${priceError?'更新失败 · 保留上次价格':'OpenAI · Standard'} · ${stamp(official.checked,true)}${!editing&&displayCNY()?' · 1 USD = '+prefs.fx+' CNY':''}</small></div>
-      <div class="actions">${!editing?`<button class="pill" data-reprice ${priceId?'disabled':''}>${ico('arrow-clockwise')}${priceId?'正在更新':'重新拉取价格'}</button>`:''}
-      <button class="pill" data-edit-prices>${editing?'取消编辑':'自定义单价'}</button></div></div>`
+    const head=`<div class="line filters"><div><b>${tx('每百万 Token 单价 (')}${editing?'USD':currencyCode()})</b><small class="sync-info ${priceError?'bad':''}">${priceError?tx('更新失败 · 保留上次价格'):'OpenAI · Standard'} · ${stamp(official.checked,true)}${!editing&&displayCNY()?' · 1 USD = '+prefs.fx+' CNY':''}</small></div>
+      <div class="actions">${!editing?`<button class="pill" data-reprice ${priceId?'disabled':''}>${ico('arrow-clockwise')}${priceId?tx('正在更新'):tx('重新拉取价格')}</button>`:''}
+      <button class="pill" data-edit-prices>${editing?tx('取消编辑'):tx('自定义单价')}</button></div></div>`
     if(editing){
-      return head+`<form data-prices>${table(['模型','输入','输出','缓存读取','缓存写入'],models.map(m=>`<tr><td>${esc(m)}</td>${priceKeys.map((k,j)=>`<td><input type="number" aria-label="${esc(m)} ${k}" min="0" max="10000000" step="any" data-rate="${esc(m)}" data-column="${j}" value="${prices.get(m)?.[j]??''}" placeholder="${officialRate(m)?.short[j]??'—'}"></td>`).join('')}</tr>`).join(''),'rates')}
-        <div class="line filters"><small>${prefs.basis==='official'?'当前仅按官方价估算。要应用自定义单价，请在统计与增强中更改费用估算口径。':'按整行自定义价格计费。'}留空整行恢复官方价，免费项填 0。</small><button class="primary" type="submit">保存单价</button></div></form>`
+      return head+`<form data-prices>${table([tx('模型'),tx('输入'),tx('输出'),tx('缓存读取'),tx('缓存写入')],models.map(m=>`<tr><td>${esc(modelLabel(m))}</td>${priceKeys.map((k,j)=>`<td><input type="number" aria-label="${esc(modelLabel(m))} ${k}" min="0" max="10000000" step="any" data-rate="${esc(m)}" data-column="${j}" value="${prices.get(m)?.[j]??''}" placeholder="${officialRate(m)?.short[j]??'—'}"></td>`).join('')}</tr>`).join(''),'rates')}
+        <div class="line filters"><small>${prefs.basis==='official'?tx('当前仅按官方价估算。要应用自定义单价，请在统计与增强中更改费用估算口径。'):tx('按整行自定义价格计费。')}${tx('留空整行恢复官方价，免费项填 0。')}</small><button class="primary" type="submit">${tx('保存单价')}</button></div></form>`
     }
     const write=v=>money(v,true)
     const rateRow=m=>{
       const bands=officialRate(m),custom=customRate(m)
       const rate=custom??(priceBand==='long'&&bands?.long?bands.long:bands?.short)
-      const label=custom?'自定义':!bands?'未公布':bands.long?(priceBand==='long'?'长上下文':'标准上下文'):'统一单价'
-      const link=bands?`<a href="${standardUrl}" target="_blank" rel="noopener noreferrer" aria-label="查看 OpenAI 官方价格" title="查看 OpenAI 官方价格">${ico('arrow-square-out')}</a>`:''
-      return `<tr><td><b>${esc(m)}</b><small>${label}</small></td>${[0,1,2,3,4].map(i=>`<td>${write(rate?.[i])}</td>`).join('')}<td>${link}</td></tr>`
+      const label=custom?tx('自定义'):!bands?tx('未公布'):bands.long?(priceBand==='long'?tx('长上下文'):tx('标准上下文')):tx('统一单价')
+      const link=bands?`<a href="${standardUrl}" target="_blank" rel="noopener noreferrer" aria-label="${tx('查看 OpenAI 官方价格')}" title="${tx('查看 OpenAI 官方价格')}">${ico('arrow-square-out')}</a>`:''
+      return `<tr><td><b>${esc(modelLabel(m))}</b><small>${label}</small></td>${[0,1,2,3,4].map(i=>`<td>${write(rate?.[i])}</td>`).join('')}<td>${link}</td></tr>`
     }
-    const columns=['模型','输入','输出','缓存读取','写入 30 分钟','写入 12 小时','']
+    const columns=[tx('模型'),tx('输入'),tx('输出'),tx('缓存读取'),tx('写入 30 分钟'),tx('写入 12 小时'),'']
     const rest=models.filter(m=>!used.has(m)&&!prices.has(m))
     const active=models.filter(m=>used.has(m)||prices.has(m))
-    return head+`<div class="line filters"><small>已匹配 ${[...used].filter(m=>!!officialRate(m)).length} / ${used.size} 个本机模型</small>${segments({short:'标准上下文',long:'长上下文'},priceBand,'band')}</div>`+
+    return head+`<div class="line filters"><small>${tx('已匹配')} ${[...used].filter(m=>!!officialRate(m)).length} / ${used.size} ${tx('个本机模型',used.size)}</small>${segments({short:tx('标准上下文'),long:tx('长上下文')},priceBand,'band')}</div>`+
       (active.length?table(columns,active.map(rateRow).join(''),'official'):'')+
-      `<small class="note">按单次输入自动选价，超过 ${exact(official.limit)} Token 时采用可用的长上下文单价。缓存写入按 30 分钟估算。${prefs.basis==='official'?'仅按 OpenAI 官方价估算。':'自定义价格优先，刷新不会覆盖。'}未定价的请求不计入费用。估算不含订阅、加速与折扣。</small>`+
-      (rest.length?`<details class="catalog" ${!active.length?'open':''}><summary>其他官方模型 · ${rest.length} ${ico('caret-down')}</summary>${table(columns,rest.map(rateRow).join(''),'official')}</details>`:'')
+      `<small class="note">${tx('按单次输入自动选价，超过')} ${exact(official.limit)} ${tx('Token 时采用可用的长上下文单价。缓存写入按 30 分钟估算。')}${prefs.basis==='official'?tx('仅按 OpenAI 官方价估算。'):tx('自定义价格优先，刷新不会覆盖。')}${tx('未定价的请求不计入费用。估算不含订阅、加速与折扣。')}</small>`+
+      (rest.length?`<details class="catalog" ${!active.length?'open':''}><summary>${tx('其他官方模型 ·')} ${rest.length} ${ico('caret-down')}</summary>${table(columns,rest.map(rateRow).join(''),'official')}</details>`:'')
   }
   function savePrices(form){
     const next=new Map()
@@ -86,12 +86,12 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
       if(!next.has(m))next.set(m,[null,null,null,null])
       next.get(m)[+el.dataset.column]=el.valueAsNumber
     }
-    try{localStorage.setItem(rateKey,JSON.stringify(Object.fromEntries(next)))}catch{return notice('未能保存单价')}
+    try{localStorage.setItem(rateKey,JSON.stringify(Object.fromEntries(next)))}catch{return notice(tx('未能保存单价'))}
     prices.clear()
     roundCache=null
     next.forEach((v,k)=>prices.set(k,v))
     for(const r of report.rows)r.cost=charge(r)
     editing=false
     paint(true)
-    notice('单价已保存')
+    notice(tx('单价已保存'))
   }

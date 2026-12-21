@@ -22,6 +22,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     if(current!==selected){
       if(selected)modal?.close()
       changeHistoryScope()
+      clearDetection()
       for(const v of views)v.close()
       selected=current;data=null;detail={};want=false;update()
     }
@@ -76,18 +77,30 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   }
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
+  if(carry&&carry.selected===selected){
+    data=carry.data;detail=carry.detail;report=carry.report
+    report?.sessions.forEach(s=>{if(!projectIds.has(s.project))projectIds.set(s.project,projectIds.size+1)})
+    releaseInfo=carry.releaseInfo;updateCommand=carry.updateCommand
+    update()
+    if(carry.open)openDashboard(carry.tab,carry.group)
+  }
   queueHistory()
   return {
-    version:'0.10.7',uiRevision:7,receive,history:receiveHistory,pricing:receivePricing,
+    locale,language:()=>prefs.language,
+    snapshot(){
+      if(modal&&(editing||modal.querySelector('.import:not([hidden]) textarea')?.value))return false
+      return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group}
+    },
+    version:'0.10.9',uiRevision:10,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
       return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want,
-        footerLimit:prefs.footer?official.limit:0,
+        locale,detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },
     dispose(){
-      clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
+      clearDetection();clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
       for(const f of faces)document.fonts.delete(f)
     }
   }

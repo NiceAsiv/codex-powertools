@@ -81,7 +81,7 @@ sealed class PowerTools : ApplicationContext {
     void Status(string s) {
         if (state == s) return;
         state = s;
-        icon.Text = "Codex PowerTools · " + s;
+        icon.Text = "Codex PowerTools · " + PanelUI.TrayLanguage.Status(s,PanelUI.TrayLanguage.English());
         try { File.WriteAllText(FileIn("tray.status"), s); } catch (IOException) { }
         SyncPanel();
     }
@@ -96,7 +96,11 @@ sealed class PowerTools : ApplicationContext {
 
     void ShowPanel() {
         try {
-            if (menu == null) menu = new PanelUI.Flyout(Command);
+            bool english=PanelUI.TrayLanguage.English();
+            if (menu != null && menu.English != english) {menu.Close();menu=null;}
+            if (menu == null) menu = new PanelUI.Flyout(Command,null,english);
+            icon.Text = "Codex PowerTools · " + PanelUI.TrayLanguage.Status(state,english);
+            menu.ResetPage();
             SyncPanel();
             menu.Pop();
         } catch (Exception) {
@@ -200,7 +204,7 @@ sealed class PowerTools : ApplicationContext {
         supState.LoginStartUtc = started;
         supState.StartedMonoMs = host.MonoNowMs();
 
-        Trace("event=start version=0.10.7 mode=supervisor paused=" + paused + " watch=" + WatchNew + " login=" + LoginEnabled + " loginConflict=" + ResolveLogin);
+        Trace("event=start version=0.10.9 mode=supervisor paused=" + paused + " watch=" + WatchNew + " login=" + LoginEnabled + " loginConflict=" + ResolveLogin);
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
         icon.MouseUp += delegate(object sender, MouseEventArgs e) {
@@ -635,10 +639,15 @@ sealed class PowerTools : ApplicationContext {
                     throw new InvalidOperationException("Unexpected cold start decision");
                 foreach (bool dark in new bool[] { false, true }) {
                     var commands = new List<string>();
-                    var preview = new PanelUI.Flyout(delegate(string action) { commands.Add(action); }, dark);
+                    var preview = new PanelUI.Flyout(delegate(string action) { commands.Add(action); }, dark,false);
                     preview.Refresh(dark ? "PowerTools 已加载" : "等待 Codex 退出", !dark, true, dark, dark, true, dark, dark, dark);
                     preview.Snapshot(Path.Combine(Environment.CurrentDirectory, dark ? "tray-dark.png" : "tray-light.png"));
                     preview.CheckMenu();
+                    var english = new PanelUI.Flyout(delegate(string action) {},dark,true);
+                    english.Refresh("PowerTools 已加载",false,true,true,false,true,true,true,true);
+                    english.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-en-dark.png":"tray-en-light.png"));
+                    english.CheckMenu();
+                    english.Close();
                     if (string.Join(",", commands) != (dark ? "auto,watchNew,login,conflict,arm,show" : "auto,watchNew,login,cancel"))
                         throw new InvalidOperationException("Unexpected tray commands: " + string.Join(",", commands));
                     preview.Close();

@@ -4,27 +4,31 @@ function mount({container,model}){
     host.hidden=true
     const root=host.attachShadow({mode:'open'})
     root.innerHTML=`<style>${style}</style>
-    <button type="button" class="chip context" aria-label="上下文窗口" aria-expanded="false"><span></span></button>
-    <button type="button" class="chip speed" aria-label="会话统计" aria-expanded="false">${ico('gauge')}<span></span></button>
-    <button type="button" class="chip allowance" aria-label="剩余额度" hidden></button>
-    <section popover="manual" role="dialog" aria-label="用量明细">
+    <button type="button" class="chip context" aria-label="${tx('上下文窗口')}" aria-expanded="false"><span></span></button>
+    <button type="button" class="chip speed" aria-label="${tx('会话统计')}" aria-expanded="false">${ico('gauge')}<span></span></button>
+    <button type="button" class="chip allowance" aria-label="${tx('剩余额度')}" hidden></button>
+    <section popover="manual" role="dialog" aria-label="${tx('用量明细')}">
       <div class="head"><div class="title"></div><div class="tools">
-        <button type="button" class="icon pin" aria-label="固定面板" title="固定面板">${ico('push-pin')}</button>
-        <button type="button" class="icon close" aria-label="关闭" title="关闭">${ico('x')}</button>
+        <button type="button" class="icon pin" aria-label="${tx('固定面板')}" title="${tx('固定面板')}">${ico('push-pin')}</button>
+        <button type="button" class="icon close" aria-label="${tx('关闭')}" title="${tx('关闭')}">${ico('x')}</button>
       </div></div><div class="body"></div>
       <div class="chat-tools">
-        <button data-outline title="对话目录">${ico('list-bullets')}目录</button>
-        <button data-id title="复制会话 ID">${ico('copy')}会话 ID</button>
-        <button data-resume title="复制 codex resume 命令">${ico('terminal-window')}续聊</button>
-        <button data-dashboard title="打开用量概览">${ico('chart-bar')}概览</button>
+        <button data-outline title="${tx('对话目录')}">${ico('list-bullets')}${tx('目录')}</button>
+        <button data-id title="${tx('复制会话 ID')}">${ico('copy')}${tx('会话 ID')}</button>
+        <button data-resume title="${tx('复制 codex resume 命令')}">${ico('terminal-window')}${tx('续聊')}</button>
+        <button data-dashboard title="${tx('打开用量概览')}">${ico('chart-bar')}${tx('概览')}</button>
       </div><div class="outline" hidden></div>
     </section>`
     container.append(host)
+    host.lang=locale
     const [context,speed]=root.querySelectorAll('.chip'), buttons=[context,speed]
     const panel=root.querySelector('section'),body=panel.querySelector('.body'),pin=root.querySelector('.pin')
     const outline=panel.querySelector('.outline'),allowance=root.querySelector('.allowance')
     allowance.onclick=e=>{e.preventDefault();e.stopPropagation();openDashboard('quota')}
     panel.querySelector('[data-dashboard]').onclick=()=>openDashboard()
+    body.addEventListener('click',e=>{
+      if(e.target.closest('[data-open-detection]'))openDashboard('settings','stats')
+    })
     function chatCopy(el,text){
       const before=el.innerHTML
       el.disabled=true
@@ -44,17 +48,17 @@ function mount({container,model}){
       const headings=[...scope?.querySelectorAll('h1,h2,h3')||[]].filter(h=>!h.closest('pre,[data-user-message-bubble]'))
       const items=[...questions,...headings]
       body.hidden=true;outline.hidden=false
-      outline.innerHTML=searchField('搜索提问或标题','outline')+'<div class="outline-rows"></div>'
+      outline.innerHTML=searchField(tx('搜索提问或标题'),'outline')+'<div class="outline-rows"></div>'
       const list=outline.lastElementChild
       const labels=items.map((el,i)=>{
         const name=(el.ariaLabel||el.title||el.textContent||'').trim().replace(/\s+/g,' ').slice(0,86)
-        return i<questions.length?`${i+1}  ${name||'提问'}`:name
+        return i<questions.length?`${i+1}  ${name||tx('提问')}`:name
       })
       const input=outline.querySelector('input')
       input.oninput=()=>{
         const filter=input.value.trim().toLowerCase()
         list.innerHTML=labels.map((label,i)=>label.toLowerCase().includes(filter)?
-          `<button data-index="${i}">${ico(i<questions.length?'caret-right':'list-bullets')}${esc(label)}</button>`:'').join('')||'<small>暂无匹配的提问或标题</small>'
+          `<button data-index="${i}">${ico(i<questions.length?'caret-right':'list-bullets')}${esc(label)}</button>`:'').join('')||`<small>${tx('暂无匹配的提问或标题')}</small>`
       }
       list.onclick=e=>{
         const target=items[e.target.closest('button')?.dataset.index]
@@ -199,28 +203,28 @@ function mount({container,model}){
       clearTimeout(quotaTimer)
       const reset=Math.min(...windows.filter(w=>w.reset).map(w=>w.reset),border?.reset??Infinity)
       if(prefs.enabled&&Number.isFinite(reset))quotaTimer=setTimeout(display,Math.min(2147483647,Math.max(1,reset-Date.now())))
-      allowance.title=windows.map(w=>windowName(w.min)+'剩余 '+pct(100-w.used)+(w.reset?' · '+stamp(w.reset)+' 重置':'')).join('\n')
-      allowance.setAttribute('aria-label',allowance.title||'剩余额度')
+      allowance.title=windows.map(w=>windowName(w.min)+`${tx('剩余')} `+pct(100-w.used)+(w.reset?' · '+stamp(w.reset)+` ${tx('重置')}`:'')).join('\n')
+      allowance.setAttribute('aria-label',allowance.title||tx('剩余额度'))
       allowance.replaceChildren(...windows.map(w=>Ring({percent:100-w.used})))
       context.querySelector('span').textContent=pct(p)
       speed.querySelector('span').innerHTML=dec(s)+'<span class="unit"> tok/s</span>'
-      context.setAttribute('aria-label','上下文窗口，已使用 '+pct(p))
-      speed.setAttribute('aria-label','会话统计，估算速度 '+dec(s)+' tok/s')
+      context.setAttribute('aria-label',`${tx('上下文窗口，已使用')} `+pct(p))
+      speed.setAttribute('aria-label',`${tx('会话统计，估算速度')} `+dec(s)+' tok/s')
     }
     function render(keep=false){
       if(active<0)return
       const wasOpen=keep?[...body.querySelectorAll('details[open]')].map(x=>x.dataset.group):[]
       const offset=keep?panel.scrollTop:0
       const type=active===0?'context':'speed'
-      const name=active===0?'上下文窗口':'会话统计'
+      const name=active===0?tx('上下文窗口'):tx('会话统计')
       panel.setAttribute('aria-label',name)
       panel.querySelector('.title').innerHTML=ico(active===0?'stack':'chart-line')+name
       pin.setAttribute('aria-pressed',String(pinned))
-      pin.title=pinned?'取消固定':'固定面板'
+      pin.title=pinned?tx('取消固定'):tx('固定面板')
       pin.setAttribute('aria-label',pin.title)
-      if(!data)body.innerHTML='<p class="wait">等待本地会话写入用量记录</p>'
+      if(!data)body.innerHTML=`<p class="wait">${tx('等待本地会话写入用量记录')}</p>`
       else {
-        body.innerHTML=(active===0?contextView:speedView)(data,detail[type],detail[type]===undefined)
+        body.innerHTML=(active===0?contextView:speedView)(data,detail[type],detail[type]===undefined)+(active===0?detectionLink():'')
         body.querySelectorAll('details').forEach(x=>{if(wasOpen.includes(x.dataset.group))x.open=true})
         if(active===1)bindPlot(panel,detail.speed?.series||data.series)
       }
@@ -290,7 +294,7 @@ function mount({container,model}){
       size()
       if(active>=0)render(true)
     }
-    const view={close,display,showingContext:()=>active===0}
+    const view={close,display,showingContext:()=>active===0,showing:()=>active!==-1}
     views.add(view)
     display()
     return ()=>{

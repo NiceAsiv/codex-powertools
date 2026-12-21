@@ -7,7 +7,7 @@
     noticeTimer=setTimeout(()=>status.textContent='',2300)
   }
   async function copyText(text,feedback=notice){
-    try{await navigator.clipboard.writeText(text);feedback('已复制')}catch{feedback('剪贴板不可用')}
+    try{await navigator.clipboard.writeText(text);feedback(tx('已复制'))}catch{feedback(tx('剪贴板不可用'))}
   }
   function navigate(next){
     editing=false
@@ -21,6 +21,8 @@
     const b=e.target.closest('button')
     if(!b)return
     const d=b.dataset
+    if(d.update)return requestUpdate(d.update)
+    if(d.detect){if(e.isTrusted)requestDetection(d.detect);return}
     if(d.band){priceBand=d.band;return paint()}
     if('reprice' in d)return requestPricing(true)
     if('editPrices' in d){editing=!editing;return paint(true)}
@@ -39,8 +41,11 @@
     else if(d.color){prefs.tint=d.color;savePrefs()}
     else if(d.reset){
       for(const [id,[g,defaultValue]] of Object.entries(options))if(g===d.reset)prefs[id]=defaultValue
-      savePrefs();notice('已恢复本组默认设置')
-    }else if(d.copy==='config')return copyText(JSON.stringify({version:1,display:prefs},null,2))
+      savePrefs();notice(tx('已恢复本组默认设置'))
+    }else if(d.copy==='config'){
+      const {autoCheck,autoInstall,...display}=prefs
+      return copyText(JSON.stringify({version:1,display},null,2))
+    }
     else if(d.copy==='error')return copyText(b.closest('tr').innerText.trim())
     else if('import' in d){
       const form=modal.querySelector('.import')
@@ -51,8 +56,9 @@
       try{
         const obj=JSON.parse(modal.querySelector('textarea').value)
         if(obj.version!==1||typeof obj.display?.enabled!=='boolean')throw Error()
-        prefs=parseOptions(obj.display);savePrefs();notice('已应用配置')
-      }catch{return notice('请粘贴 PowerTools 导出的配置')}
+        const {autoCheck,autoInstall}=prefs
+        prefs={...parseOptions(obj.display),autoCheck,autoInstall};savePrefs();notice(tx('已应用配置，保留本机更新设置'))
+      }catch{return notice(tx('请粘贴 PowerTools 导出的配置'))}
     }else return
     paint()
   }
@@ -82,7 +88,7 @@
       if(id==='fx'){
         if(!el.validity.valid){
           el.value=prefs.fx||''
-          return notice('汇率需在 0.0001 到 10000 之间')
+          return notice(tx('汇率需在 0.0001 到 10000 之间'))
         }
         prefs.fx=el.value?el.valueAsNumber:0
       }else prefs[id]=el.type==='checkbox'?el.checked:el.type==='range'?el.valueAsNumber:el.value
@@ -107,10 +113,11 @@
     pageNo=0
     paint()
   }
-  function openDashboard(firstTab='overview'){
+  function openDashboard(firstTab='overview',firstGroup='general'){
     if(modal?.open){modal.close();return}
     for(const v of views)v.close()
     const box=modal=document.createElement('section')
+    box.lang=locale
     box.className='workspace'
     box.setAttribute('role','region')
     box.setAttribute('aria-label','PowerTools')
@@ -122,7 +129,7 @@
     shadow.append(box)
     box.innerHTML=`<header><div class="brand"><i>${ico('sliders-horizontal')}</i>PowerTools</div>
       <nav aria-label="PowerTools">${Object.entries(tabs).map(([id,label])=>`<button type="button" data-tab="${id}">${label}</button>`).join('')}</nav>
-      <div class="actions">${button('刷新用量','arrow-clockwise','refresh')}${button('返回对话 (Esc)','x','close')}</div></header>
+      <div class="actions">${button(tx('刷新用量'),'arrow-clockwise','refresh')}${button(tx('返回对话 (Esc)'),'x','close')}</div></header>
       <article></article><div role="status"></div>`
     box.onclick=handleClick
     box.oninput=handleInput
@@ -169,7 +176,7 @@
     window.addEventListener('resize',positionDashboard,{signal})
     window.addEventListener('popstate',()=>box.close(),{signal})
     document.body.append(shell)
-    group='general';range=prefs.range;heat=projectMetric='total'
+    group=firstGroup;range=prefs.range;heat=projectMetric='total'
     box.open=true
     if(firstTab!=='settings')queueHistory()
     entry?.setAttribute('aria-current','page')

@@ -8,7 +8,7 @@ assert(['check','panel','probe','history'].includes(mode))
 const list=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(4000)})).json()
 const targets=desktopPages(list)
 assert(targets.length,'No Codex desktop page')
-async function inspect(panel,layout,history,prices){
+async function inspect(panel,layout,history,prices,updates){
   const q=s=>document.querySelector(s)
   const visible=e=>{
     const r=e?.getBoundingClientRect()
@@ -72,7 +72,7 @@ async function inspect(panel,layout,history,prices){
         if(dashboard()!==page)return result
         result.history=page.querySelectorAll('.tiles .tile').length===3&&page.querySelectorAll('.heat i').length===336
         result.globalScope=!!page.querySelector('[data-scope]')&&!page.querySelector('[data-detail],[data-filter=range] option[value=current]')
-        result.allSources=page.querySelector('[data-scope]')?.textContent.startsWith('全部会话')
+        result.allSources=/^(全部会话|All sessions)/.test(page.querySelector('[data-scope]')?.textContent||'')
         result.breakdown=page.querySelectorAll('.sources [data-source]').length
         result.fits=page.querySelector('article').scrollWidth<=page.querySelector('article').clientWidth+2
         page.querySelector('[data-tab=events]')?.click()
@@ -100,8 +100,26 @@ async function inspect(panel,layout,history,prices){
       }
       page?.querySelector('[data-tab="settings"]')?.click()
       result.settings=!!page?.querySelector('input[data-pref=enabled]')
+      if(updates&&dashboard()===page){
+        page.querySelector('[data-group=system]')?.click()
+        const check=page.querySelector('[data-update=check]')
+        check?.click()
+        for(let n=0;n<200&&dashboard()===page&&pt.probe().updates?.action;n++)await new Promise(ok=>setTimeout(ok,100))
+        for(let n=0;n<180&&dashboard()===page&&page.querySelector('[data-update=check]:disabled');n++)await new Promise(ok=>setTimeout(ok,100))
+        result.checked=!!check&&/暂无更高版本|已是最新版本|发现新版本|Up to date|No newer version|Update available/.test(page.querySelector('[data-release] small')?.textContent||'')
+        result.autoCheck=pt.probe().updates?.autoCheck
+        result.autoInstall=pt.probe().updates?.autoInstall
+      }
       if(history&&dashboard()===page){
         page.querySelector('[data-group=stats]')?.click()
+        const start=page.querySelector('[data-detect=start]')
+        result.detectionEntry=!!start
+        result.hasLocale=['zh','en'].includes(pt.probe().locale)
+        if(start){
+          for(let n=0;n<75&&dashboard()===page&&!pt.probe().detect?.seen;n++)await new Promise(ok=>setTimeout(ok,100))
+          result.detectionReply=!!pt.probe().detect?.seen
+          result.targetReady=page.querySelector('[data-detect=start]')?.disabled===false
+        }
         result.statsSettings=['review','agent','cli','mask','currency','basis','overviewQuota','iconsOnly'].every(k=>!!page.querySelector('[data-pref='+k+']'))
       }
     }finally{if(opened&&dashboard()===opened)opened.querySelector('[data-close]')?.click();result.closed=!dashboard()}
@@ -115,7 +133,7 @@ for(const tab of targets){
     const report=await new Promise((ok,fail)=>{
       const timer=setTimeout(()=>fail(Error('No response')),37000);timer.unref()
       ws.onerror=()=>fail(Error('Codex not reachable'))
-      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+','+process.argv.includes('--refresh-prices')+')',returnByValue:true,awaitPromise:true}}))
+      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+','+process.argv.includes('--refresh-prices')+','+process.argv.includes('--check-updates')+')',returnByValue:true,awaitPromise:true}}))
       ws.onmessage=e=>{
         const msg=JSON.parse(e.data)
         if(msg.id!==1)return
@@ -128,8 +146,9 @@ for(const tab of targets){
     if(report.entries===1&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
       report.speedVisible&&(report.beforeActions||report.separate)
       &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
-      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter&&report.globalScope&&report.sourceFilter&&report.sessionFilter&&report.statsSettings)
+      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter&&report.globalScope&&report.sourceFilter&&report.sessionFilter&&report.statsSettings&&report.detectionReply)
       &&(!process.argv.includes('--refresh-prices')||report.fetched&&report.hasPrices&&report.picker&&report.immediate)
+      &&(!process.argv.includes('--check-updates')||report.checked)
       &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}
 }

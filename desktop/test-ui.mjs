@@ -301,17 +301,49 @@ try {
  assert.equal(await page.evaluate(()=>pt.probe().footerLimit),0)
  await page.locator('.allowance').waitFor({state:'hidden'})
  await dialog.locator('[data-group=system]').click()
+ assert.ok(await setting('autoCheck').isChecked())
+ assert.equal(await setting('autoInstall').isChecked(),false)
+ const release=dialog.locator('[data-release]')
+ assert.equal(await release.locator('.tag').textContent(),'v'+JSON.parse(fs.readFileSync('dist/package.json')).version)
+ await setting('autoInstall').check()
+ assert.equal(await page.evaluate(()=>pt.probe().updates.autoInstall),true)
+ await setting('autoInstall').uncheck()
+ await release.locator('[data-update=check]').click()
+ assert.ok(await release.locator('[data-update=check]').isDisabled())
+ const send=state=>page.evaluate(state=>pt.updates({state,latest:'0.11.0',received:pt.probe().updates.seq,checked:Date.now()}),state)
+ assert.equal(await page.evaluate(()=>pt.probe().updates.action),'check')
+ await send('available')
+ assert.match(await release.innerText(),/v0\.11\.0/)
+ await dialog.locator('[role=status]').evaluate(e=>e.textContent='')
+ await page.screenshot({path:'dist/update-settings.png',scale:'css'})
+ await release.locator('[data-update=install]').click()
+ assert.equal(await page.evaluate(()=>pt.probe().updates.action),'install')
+ await send('waiting')
+ assert.equal(await page.evaluate(()=>pt.probe().updates.busy),true)
+ await release.locator('[data-update=cancel]').click()
+ assert.equal(await page.evaluate(()=>pt.probe().updates.action),'cancel')
+ await send('cancelled')
+ await send('manual')
+ assert.equal(await release.locator('a.pill').getAttribute('href'),'https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.11.0')
+ await send('rollback')
+ assert.match(await release.innerText(),/已恢复/)
  await dialog.locator('[data-import]').click()
- await dialog.locator('textarea').fill('{"version":1,"display":{"enabled":true,"blend":101,"theme":"dark","other":true,"style":"icons","range":"current","fx":-10}}')
+ await dialog.locator('textarea').fill('{"version":1,"display":{"enabled":true,"autoInstall":true,"autoCheck":false,"blend":101,"theme":"dark","other":true,"style":"icons","range":"current","fx":-10}}')
  await dialog.locator('[data-apply]').click()
  const restored=await page.evaluate(()=>JSON.parse(memory.get('codex-powertools.display.v1')))
  assert.equal(restored.blend,18);assert.equal(restored.theme,'dark');assert.ok(!('other' in restored))
  assert.equal(restored.range,'cycle');assert.equal(restored.fx,0);assert.equal(restored.iconsOnly,true)
+ assert.equal(restored.autoInstall,false);assert.equal(restored.autoCheck,true)
+ console.log('OK: update actions, notices, rollback, manual release link and local-only opt-in')
  for(const width of [860,625,420,320]){
    await page.setViewportSize({width,height:650})
    for(const name of ['overview','events','errors','quota','prices','settings']){
      await go(name)
-     if(name==='settings')await dialog.locator('[data-group=stats]').click()
+     if(name==='settings'){
+       await dialog.locator('[data-group=system]').click()
+       assert.ok(await release.evaluate(e=>e.scrollWidth<=e.clientWidth+2),width+'px update page')
+       await dialog.locator('[data-group=stats]').click()
+     }
      const overflow=await dialog.evaluate(el=>['header','article','.content'].filter(s=>{
        const n=el.querySelector(s);return n.scrollWidth>n.clientWidth+2
      }))
@@ -336,13 +368,14 @@ try {
  assert.deepEqual(errors,[])
  // Keep one host-side refresh function alive across multiple real, offline
  // renderer lifetimes. Use the demo DOM without its normal auto-mount script.
- const worker=fs.readFileSync('dist/main.mjs','utf8')
+ const worker=fs.readFileSync('dist/runtime.mjs','utf8')
  const trace=[],states=[]
  const fragment=worker.slice(worker.indexOf("let prevStatus="),worker.indexOf("async function tick("))
    .replaceAll('import.meta.url',JSON.stringify(import.meta.url))
  const refresh=runInNewContext(fragment+'\nrefresh',{
    source:fs.readFileSync('dist/renderer.js','utf8'), fonts:fs.readFileSync('dist/fonts.json','utf8'),
    smoke:false,failures:0,phase:'test',lastMount:'',trace:message=>trace.push(message),
+   host:{root:'.',sync:()=>null},path:{join:()=>''},lastTargets:1,managed:false,detection:{busy:false},
    process:{argv:[]},fs:{writeFileSync:(_,state)=>states.push(state)},URL,deliver:()=>{},locate:()=>null
  })
  const html=fs.readFileSync('Preview.html','utf8').split('<script>')[0]
@@ -350,12 +383,56 @@ try {
    const view=await browser.newPage({offline:true})
    await view.setContent(html)
    const run=expression=>view.evaluate(expression)
+   if(i===0){
+     await view.evaluate(()=>{
+       const memory=new Map([['codex-powertools.display.v1',JSON.stringify({autoInstall:true,theme:'dark'})]])
+       Object.defineProperty(globalThis,'localStorage',{value:{getItem:k=>memory.get(k),setItem:(k,v)=>memory.set(k,v)}})
+       globalThis.conversation=document.querySelector('[data-codex-composer-root]')
+       globalThis.draft=document.createElement('textarea')
+       draft.value='preserve this draft'
+       conversation.append(draft)
+     })
+     // Exercise the same dispose/mount path as a live upgrade. The idle gate
+     // normally blocks a draft, but a late keystroke must still survive.
+     const oldSource=fs.readFileSync('dist/renderer.js','utf8').replace(/version:'[\d.]+',uiRevision:/,"version:'0.0.0',uiRevision:")
+     await run(`globalThis.__codexPowerTools=${oldSource}(${fs.readFileSync('dist/fonts.json','utf8')});void 0`)
+     assert.equal(await view.evaluate(()=>globalThis.__codexPowerTools.version),'0.0.0')
+     await view.evaluate(()=>{globalThis.previousEntry=document.querySelector('[data-powertools-entry]')})
+   }
    await refresh(run)
+   if(i===0){
+     const status=await view.evaluate(()=>{
+       const pt=globalThis.__codexPowerTools
+       return [pt.version,pt.probe().updates.autoInstall,previousEntry.isConnected,
+         conversation===document.querySelector('[data-codex-composer-root]'),draft.isConnected,draft.value]
+     })
+     assert.deepEqual(status,[JSON.parse(fs.readFileSync('dist/package.json')).version,true,false,true,true,'preserve this draft'])
+     await view.evaluate(()=>draft.remove())
+     console.log('OK: live renderer replacement preserves composer DOM, late input and update preference')
+   }
    await view.evaluate(()=>globalThis.firstView=globalThis.__codexPowerTools)
    await refresh(run)
    assert.ok(await view.evaluate(()=>globalThis.firstView===globalThis.__codexPowerTools))
    assert.equal(await view.locator('[data-powertools-entry]').count(),1)
    assert.equal(await view.locator('[data-powertools-slot]').count(),1)
+   const busy=await view.evaluate(()=>{
+     const pt=globalThis.__codexPowerTools
+     pt.updates({state:'waiting'})
+     const idle=pt.probe().updates.busy
+     const root=document.querySelector('[data-codex-composer-root]')
+     const draft=document.createElement('textarea')
+     draft.value='unsent'
+     root.append(draft)
+     const writing=pt.probe().updates.busy
+     draft.remove()
+     const stop=document.createElement('button')
+     stop.dataset.composerNavigationTarget='stop'
+     root.append(stop)
+     const working=pt.probe().updates.busy
+     stop.remove()
+     return [idle,writing,working,pt.probe().updates.busy]
+   })
+   assert.deepEqual(busy,[false,true,true,false])
    await view.close()
  }
  assert.equal(trace.filter(s=>s==='event=install-ui').length,3)

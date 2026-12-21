@@ -208,7 +208,11 @@ function Start-PTDesktop {
     $runtime=Get-PTRuntime $app
     & $runtime --check "$PSScriptRoot\main.mjs"
     if($LASTEXITCODE){throw 'main.mjs check failed'}
+    & $runtime --check "$PSScriptRoot\runtime.mjs"
+    if($LASTEXITCODE){throw 'runtime.mjs check failed'}
     $version=(Get-Content -LiteralPath "$PSScriptRoot\package.json" -Raw | ConvertFrom-Json).version
+    $marker=Get-Content -LiteralPath "$PSScriptRoot\cache\release.txt" -ErrorAction SilentlyContinue
+    if($marker -and $marker.Count -eq 3 -and $marker[0] -eq "v$version" -and $marker[1] -match '^v(\d+\.\d+\.\d+)$'){$version=$Matches[1]}
     $status=if(Test-Path -LiteralPath $state){Get-Content -LiteralPath $state -First 1}else{'idle'}
     $tray=if(Get-Process -Name PowerTools.Tray -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq "$ptRoot\PowerTools.Tray.exe"}){
       Get-Content -Encoding UTF8 -LiteralPath "$ptRoot\tray.status" -First 1 -ErrorAction SilentlyContinue

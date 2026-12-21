@@ -24,7 +24,7 @@
       const showValue=()=>{
         const label=select.selectedOptions[0]?.textContent||name
         trigger.innerHTML=`<span>${esc(label)}</span>${ico('caret-down')}`
-        trigger.setAttribute('aria-label',name+'，'+label)
+        trigger.setAttribute('aria-label',name+(locale==='zh'?'，':', ')+label)
         trigger.title=label
       }
       showValue()

@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.10.7 · MIT
+Windows 商店版 Codex · v0.10.9 · MIT
 
 输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。窄窗口里会先省略速度单位，再把两组数字放到单独一行。
 
@@ -24,34 +24,57 @@ Windows 商店版 Codex · v0.10.7 · MIT
 
 | 分类 | 可调整内容 |
 | --- | --- |
-| 常规与外观 | 总开关、面板主题与字体、紧凑排版、用户气泡配色和混合强度 |
+| 常规与外观 | 总开关、语言、面板主题与字体、紧凑排版、用户气泡配色和混合强度 |
 | 动效与侧栏 | 标题栏入口、工作时流光、额度光环、侧栏创建日期、悬停明细 |
-| 统计与增强 | CLI、子智能体与后台审核用量、默认时间范围、概览额度、隐藏项目名、单位、计价口径、币种与汇率、输入框指标与每轮统计 |
+| 统计与增强 | Dubias 模型指纹检测、CLI、子智能体与后台审核用量、默认时间范围、概览额度、隐藏项目名、单位、计价口径、币种与汇率、输入框指标与每轮统计 |
 | 对话工具 | 目录、平滑定位、会话 ID 和终端续聊命令 |
-| 系统与维护 | 面板自动刷新、复制配置和导入配置 |
+| 系统与维护 | 检查更新、空闲热更新、面板自动刷新、复制和导入配置 |
 
 每组都可单独恢复默认。配置 JSON 只包含显示偏好。气泡和统计预览使用示例数据。对话目录使用客户端的提问导航和已加载的回答标题。单轮标注仅匹配最近 250 个已完成且有轮次标识的回复。
 
 本版不接管账号、代理、模型路由、自动审批、会话删除或同步。Antigravity 的宿主插件、侧车模型与更新服务没有随包安装。
 
+## 语言
+
+默认跟随 Codex 的界面语言。中文环境显示简体中文，其余环境显示英文。在「设置 → 常规与外观 → 语言」可以手动切换。界面变化只作用于面板、输入框读数、浮窗和托盘菜单。若正在编辑单价或导入配置，请先完成编辑。托盘下次打开时使用最近一次连接的语言。
+
+## Dubias 模型指纹检测
+
+在「设置 → 统计与增强」或上下文明细底部选择「模型指纹检测」。打开页面只读取会话配置。确认模型、推理强度和服务档位后点击「开始检测」，当前账号将承担三次临时模型请求的用量。停止后不再采样，已经发出的请求仍可能计费。
+
+- 需要商店版 Codex 的 ChatGPT 登录及包含 OpenAI 模型配置的本机会话。设置来自最近生效的记录。刚切换模型时，请先等新设置写入日志。
+- 使用客户端自带的 Codex CLI 在临时目录中逐次运行，采用临时会话和只读沙盒。检测仅提交独立数字题，不拼接当前对话或项目内容。切换会话或配置变化会取消进行中的采样。
+- 首次使用或缓存过期时，lmfpd-sdk 从 lm.ikale.io 或 cdn.jsdmirror.com 获取参考库。评分在本机完成。面板仅展示候选、得分、相对权重、样本数和参考库日期。桌面助手只在内存中保留最近一次检测摘要。
+- 排名受参考库覆盖范围、样本数和生成参数影响。相对权重依赖候选集合，不能用于认定历史回复所用的模型、账号路由或计费情况。
+
+## 检查更新
+
+在「设置 → 系统与维护」点 **检查更新**。点版本旁的链接可以查看发布说明。已安装 v0.10.7 或更早版本的用户，需要先手动升级到带更新功能的版本。
+
+- **启动时自动检查更新** 默认开启。PowerTools 挂载后检查 [NiceAsiv/codex-powertools 的稳定版](https://github.com/NiceAsiv/codex-powertools/releases/latest)，12 小时内复用检查结果。关闭后仍能手动检查。
+- **空闲时自动热更新** 默认关闭。开启后会自动下载兼容版本。也可点击「下载并热更新」仅安装一次。导入其他设备的显示配置不会覆盖这两个开关。
+- 下载后可点「取消更新」。关掉面板，等本机会话空闲至少 30 秒，期间有草稿、生成任务或多个窗口时继续等待。安装只切换 PowerTools 的脚本、字体与统计模块，保留 Codex 窗口、任务栏图标和聊天记录。
+- 更新时匿名访问本仓库的 GitHub 发布接口与下载地址。接口限流时，从同一仓库的公开发布页读取稳定版和附件摘要。Windows ZIP、同名 `.sha256` 文件及 GitHub 标记的摘要须一致。校验用于发现下载损坏，发布者身份依赖 GitHub 仓库权限。不会上传会话、日志或 API 密钥。
+- 兼容包保存在 `%LOCALAPPDATA%\CodexPowerTools\cache`。连续两次确认新版入口加载成功后才切换版本记录。加载失败会恢复旧版，并暂停自动重试该版本。更换启动器、托盘、更新器或跨主版本时，请从发布页手动安装。
+
 ## 安装
 
-下载 [v0.10.7 的 Windows 安装包](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.7/Codex-PowerTools-v0.10.7-Windows.zip) 并完整解压。需要常驻托盘时，在解压目录打开 PowerShell，运行以下命令。
+从[最新稳定版](https://github.com/NiceAsiv/codex-powertools/releases/latest)下载 Windows ZIP 并完整解压。需要常驻托盘时，在解压目录打开 PowerShell，运行以下命令。
 
 ```powershell
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 ```
 
 - **正在使用**　装好后，已带调试参数的窗口可以直接连接。普通窗口保持原状。
-- **下次退出后重开一次**　在托盘点绿色滑杆选择这项，保存工作后按 **Ctrl+Q** 完全退出。助手通过 Windows 商店应用标识启动同一客户端一次。点「取消本次重开」可撤销。普通关闭窗口可能只会最小化到托盘。
-- **自动连接已有窗口**　仅连接已经带 PowerTools 本机调试参数的窗口。直接从商店图标启动时默认没有这些参数。单独开启此项不会关窗或重启。
+- **下次退出后重开一次**　在托盘的「启动选项」中选择这项，保存工作后按 **Ctrl+Q** 完全退出。助手通过 Windows 商店应用标识启动同一客户端一次。点「取消本次重开」可撤销。普通关闭窗口可能只会最小化到托盘。
+- **自动连接**　默认连接已经带 PowerTools 本机调试参数的窗口。暂停时保留「启动选项」的偏好，当前窗口仍保持连接。直接从商店图标启动时默认没有这些参数。单独开启此项不会关窗或重启。
 - **按需启动**　没有登录助手时，运行 `install.cmd` 安装，完全退出客户端后运行 `powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1"`。已选托盘的用户更新时会保留登录项。
 
 升级会清理旧版 PowerTools 额外的开始菜单入口和旧的全局强退开关。保留原版应用和用户的任务栏固定项。Windows 无法激活时会停止，不会回退到直接运行程序文件。
 
 ## 冷启动自动接管
 
-在托盘开启「冷启动自动接管」，或安装时加 `-TakeOverNewWindows`。默认关闭。按 Ctrl+Q 后，助手会等你再点原来的白色图标。无需新建快捷方式，任务栏和开始菜单里的普通启动都适用。
+在托盘开启「启动选项 → 从原图标启动时接管」，或安装时加 `-TakeOverNewWindows`。默认关闭。按 Ctrl+Q 后，助手会等你再点原来的白色图标。无需新建快捷方式，任务栏和开始菜单里的普通启动都适用。
 
 - 助手只接管监测开始后新开的单个普通商店版窗口。客户端更新后也会重新确认进程和启动参数。自定义配置目录、未知参数和多个实例会跳过。已带 PowerTools 参数的窗口直接连接。
 - 普通窗口可能一闪再重开。冷启动前 10 秒内，助手只订阅候选进程的窗口显示通知，收到后立即复查。没收到通知时仍会定时检查。平常点 × 后如果客户端还在后台，再点任务栏可以直接回到原窗口。
@@ -61,11 +84,11 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 ## 登录时启动
 
-托盘里开启「登录时启动 ChatGPT」，或者安装时加 `-LaunchAtLogin`。助手只在 Windows 登录时尝试一次。若商店版带着调试参数运行，会直接接回。找不到实例时，助手请求 Windows 打开同一个商店版，登录时可能显示窗口。安装、更新和手动打开助手不会触发登录启动。
+托盘里开启「启动选项 → 登录时启动 ChatGPT」，或者安装时加 `-LaunchAtLogin`。助手只在 Windows 登录时尝试一次。若商店版带着调试参数运行，会直接接回。找不到实例时，助手请求 Windows 打开同一个商店版，登录时可能显示窗口。安装、更新和手动打开助手不会触发登录启动。
 
-平时点 × 关窗，主进程驻留时直接从原图标返回。登录启动和冷启动接管可分别设置。暂停「自动连接已有窗口」会同时暂停这两项。
+平时点 × 关窗，主进程驻留时直接从原图标返回。登录启动和冷启动接管可分别设置。暂停「自动连接」会同时暂停这两项。
 
-**登录冲突时允许强退**　默认关闭。若 ChatGPT 独立自启动抢先打开了普通实例，默认保留现状。可在托盘开启此项，或安装时加 `-ResolveLoginConflict`。该选项参考 [Codex++ 的登录复用](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/commands.rs#L4823)和[限时退出处理](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L672)。
+**登录冲突时允许强退**　默认关闭。若 ChatGPT 独立自启动抢先打开了普通实例，默认保留现状。可在托盘的「启动选项」中开启此项，或安装时加 `-ResolveLoginConflict`。该选项参考 [Codex++ 的登录复用](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/commands.rs#L4823)和[限时退出处理](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L672)。
 
 - 仅检查在 Windows 桌面启动后 90 秒内、与登录助手几乎同时启动的一个普通主进程。采用与冷启动相同的会话空闲条件。已连接、多个实例、自定义参数和无法确认的进程一律跳过。
 - 登录冲突时，窗口仍可见会等待最多 15 秒，隐藏后等约 3 秒再复查。窗口重新出现或会话繁忙时停止切换。仅对通过检查的后台主进程执行兜底，**可能丢失尚未写入磁盘的内容**。
@@ -120,4 +143,4 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 
 运行 `desktop/test-supervisor.ps1` 可以用临时窗口对比首次显示通知和定时检查，验证任务保护、窗口重现和重试。商店激活和侧栏连接使用模拟对象。`desktop/test-launch.ps1` 测试 PowerShell 启动器。`desktop/test-windows.ps1` 用独立空白配置启动真实客户端，若需要登录则跳过登录后的交互测试。
 
-基于 [citizenll/codex-powertools](https://github.com/citizenll/codex-powertools)，参考 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 的交互和 [Codex++](https://github.com/BigPizzaV3/CodexPlusPlus) 的启动判断。Phosphor、Inter 和 Noto Sans SC 的授权见 licenses。
+基于 [citizenll/codex-powertools](https://github.com/citizenll/codex-powertools)，参考 [Agy Powertools](https://github.com/WhiteBr1ck/agy-powertools) 的交互和 [Codex++](https://github.com/BigPizzaV3/CodexPlusPlus) 的启动判断。lmfpd-sdk、Phosphor、Inter 和 Noto Sans SC 的授权见 licenses。
