@@ -27,6 +27,7 @@
     if('close' in d)return modal.close()
     if('refresh' in d){queueHistory();b.setAttribute('aria-busy','true');if(!report)paint();return}
     if(d.tab||d.go)return navigate(d.tab||d.go)
+    if('alerts' in d){tab='events';model=session=query='';pageNo=0;result='cache';return paint(true)}
     if(d.heat)heat=d.heat
     else if(d.projectMetric)projectMetric=d.projectMetric
     else if(d.project){tab='events';query=d.project;model=session=result='';pageNo=0;return paint(true)}

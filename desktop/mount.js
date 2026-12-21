@@ -146,6 +146,40 @@ function mount({container,model}){
       moveInto(separate)
       later()
     }
+    let halo,positioned
+    function clearHalo(){
+      halo?.remove()
+      if(positioned?.style.position==='relative')positioned.style.removeProperty('position')
+      halo=positioned=null
+    }
+    function paintHalo(w){
+      const surface=w&&model.closest('[data-composer-surface-variant],[data-composer-surface]')
+      if(!surface||halo?.parentElement!==surface)clearHalo()
+      if(!surface)return
+      if(!halo){
+        const css=getComputedStyle(surface)
+        if(css.display==='contents')return
+        if(css.position==='static'){
+          if(surface.style.position)return
+          positioned=surface
+          surface.style.position='relative'
+        }
+        halo=document.createElementNS('http://www.w3.org/2000/svg','svg')
+        halo.setAttribute('aria-hidden','true')
+        halo.setAttribute('data-pt-halo','')
+        halo.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1;overflow:visible'
+        const rect=document.createElementNS(halo.namespaceURI,'rect')
+        rect.setAttribute('pathLength','100')
+        rect.style.cssText='x:1px;y:1px;width:calc(100% - 2px);height:calc(100% - 2px);fill:none;stroke-width:2px;stroke-linecap:round'
+        rect.style.rx=css.borderTopLeftRadius
+        halo.append(rect)
+        surface.append(halo)
+      }
+      const remaining=100-w.used
+      const arc=halo.firstElementChild
+      arc.setAttribute('stroke-dasharray',remaining+' 100')
+      arc.setAttribute('stroke',remaining>=50?'#31966b':remaining>=20?'#cc8b24':'#df5b56')
+    }
     function chips(){
       const p=data?.p, s=(detail.speed?.series||data?.series)?.at(-1)?.speed
       const ring=Ring({percent:p})
@@ -155,12 +189,17 @@ function mount({container,model}){
       context.classList.toggle('warn',prefs.warn&&p>=prefs.threshold)
       host.toggleAttribute('gray',prefs.style==='gray')
       host.toggleAttribute('symbols',prefs.style==='icons')
-      const windows=(detail.speed?.quota?.windows||[]).filter(usable).filter(w=>prefs.quota==='week'?w.min===10080:prefs.quota==='hour'?w.min===300:true).sort((a,b)=>b.used-a.used).slice(0,prefs.quota==='both'?2:1)
+      const available=(detail.speed?.quota?.windows||[]).filter(usable).sort((a,b)=>b.used-a.used)
+      const match=key=>w=>key==='week'?w.min===10080:key==='hour'?w.min===300:key!=='off'
+      const windows=available.filter(match(prefs.quota)).slice(0,prefs.quota==='both'?2:1)
+      const pickHalo=match(prefs.halo)
+      const border=prefs.enabled&&prefs.halo!=='off'&&available.find(w=>w.reset&&pickHalo(w))
+      paintHalo(border)
       allowance.hidden=prefs.quota==='off'||!windows.length
       clearTimeout(quotaTimer)
-      const reset=Math.min(...windows.filter(w=>w.reset).map(w=>w.reset))
-      if(!allowance.hidden&&Number.isFinite(reset))quotaTimer=setTimeout(display,Math.min(2147483647,Math.max(1,reset-Date.now())))
-      allowance.title=windows.map(w=>windowName(w.min)+'剩余 '+pct(100-w.used)).join(' · ')
+      const reset=Math.min(...windows.filter(w=>w.reset).map(w=>w.reset),border?.reset??Infinity)
+      if(prefs.enabled&&Number.isFinite(reset))quotaTimer=setTimeout(display,Math.min(2147483647,Math.max(1,reset-Date.now())))
+      allowance.title=windows.map(w=>windowName(w.min)+'剩余 '+pct(100-w.used)+(w.reset?' · '+stamp(w.reset)+' 重置':'')).join('\n')
       allowance.setAttribute('aria-label',allowance.title||'剩余额度')
       allowance.replaceChildren(...windows.map(w=>Ring({percent:100-w.used})))
       context.querySelector('span').textContent=pct(p)
@@ -256,6 +295,7 @@ function mount({container,model}){
     display()
     return ()=>{
       views.delete(view)
+      clearHalo()
       clearTimeout(quotaTimer)
       controller.abort()
       resizer.disconnect();panelObserver.disconnect();theme.disconnect()

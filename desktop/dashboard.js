@@ -59,16 +59,18 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     })
   }
   function summarize(rows){
-    let count=0,error=0,retry=0,input=0,output=0,cached=0,known=0,priced=0,total=0,cost=0,elapsed=0,out=0,peak=null,ttft=0,first=0
+    let alerts=0,saved=0,count=0,error=0,retry=0,input=0,output=0,cached=0,known=0,priced=0,total=0,cost=0,elapsed=0,out=0,peak=null,ttft=0,first=0
     for(const r of rows){
       if(r.kind){if(r.kind==='retry')retry++;else error++;continue}
+      if(r.alert)alerts++
+      if(num(r.saved))saved+=r.saved
       count++;input+=r.input;output+=r.output;total+=r.total
       if(num(r.cached)){cached+=r.cached;known+=r.input}
       if(num(r.cost)){cost+=r.cost;priced++}
       if(r.ms&&r.output){out+=r.output;elapsed+=r.ms;peak=Math.max(peak||0,r.output*1000/r.ms)}
       if(num(r.ttft)){ttft+=r.ttft;first++}
     }
-    return {count,error,retry,input,output,cached,hit:ratio(cached,known),priced,total,cost:priced?cost:null,peak,avg:elapsed?1000*out/elapsed:null,first:first?ttft/first:null,ok:ratio(count,count+error)}
+    return {alerts,saved,count,error,retry,input,output,cached,hit:ratio(cached,known),priced,total,cost:priced?cost:null,peak,avg:elapsed?1000*out/elapsed:null,first:first?ttft/first:null,ok:ratio(count,count+error)}
   }
   function grouped(rows,key){
     const map=new Map()
@@ -93,9 +95,9 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
   function summaryCards(rows,s,span){
     const series=bins(rows,36,span)
     const tile=(title,name,k,detail)=>`<div class="sheet tile"><div class="line"><span>${title}</span><i>${ico(name)}</i></div><strong title="${k==='cost'?money(s.cost):exact(s[k])}">${value(k,s[k])}</strong><div class="sub">${detail}</div>${k==='cost'&&!s.priced?'<button class="text-btn" data-go="prices">设置单价 '+ico('arrow-right')+'</button>':spark(series,k)}</div>`
-    return `<div class="tiles">${tile('请求次数','arrows-left-right','count',`<span class="good">${exact(s.count)} 条用量</span>　<span class="${s.error?'bad':''}">${s.error} 错误</span><br>${s.retry} 次重试`)}
+    return `<div class="tiles">${tile('请求次数','arrows-left-right','count',`<span class="good">${exact(s.count)} 条用量</span>　<span class="${s.error?'bad':''}">${s.error} 错误</span><br>${s.retry} 次重试${s.alerts?`　<button class="cache-alert" data-alerts>${s.alerts} 次缓存异常</button>`:''}`)}
       ${tile('累计 Token','stack','total',`${amount(s.input)} 输入 / ${amount(s.output)} 输出<br>缓存命中 <b class="good">${pct(s.hit)}</b> · ${amount(s.cached)}`)}
-      ${tile('估算费用','receipt','cost',`${s.priced?'单次均价 '+money(s.cost/s.priced):'暂无匹配的模型单价'}<br>已定价 ${exact(s.priced)} / ${exact(s.count)} 次请求`)}</div>`
+      ${tile('估算费用','receipt','cost',`${s.saved>0?`<span class="saving" title="单次均价 ${money(s.cost/s.priced)} · 缓存节省按已定价请求的缓存读取量 × 普通输入与缓存读取的单价差计算">缓存约省 ${money(s.saved)}</span>`:s.priced?'单次均价 '+money(s.cost/s.priced):'暂无匹配的模型单价'}<br>已定价 ${exact(s.priced)} / ${exact(s.count)} 次请求`)}</div>`
   }
   function squares(list,k,health=false){
     const max=Math.max(1e-12,...list.map(v=>v[k]||0))
@@ -149,14 +151,14 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     const sessions=Object.fromEntries(report.sessions.map(s=>[s.label,sessionLabel(s)]))
     if(!Object.hasOwn(models,model))model=''
     if(!Object.hasOwn(sessions,session))session=''
-    return filters+`<div class="actions filters">${searchField('搜索模型、项目或事件','events',query)}${drop('model','全部模型',models,model)}${drop('session','全部会话',sessions,session)}${tab==='events'?drop('result','全部结果',{usage:'用量记录',error:'错误',retry:'重试'},result):''}</div><div data-results>${eventRows()}</div>`
+    return filters+`<div class="actions filters">${searchField('搜索模型、项目或事件','events',query)}${drop('model','全部模型',models,model)}${drop('session','全部会话',sessions,session)}${tab==='events'?drop('result','全部结果',{usage:'用量记录',error:'错误',retry:'重试',cache:'缓存异常'},result):''}</div><div data-results>${eventRows()}</div>`
   }
   function eventRows(){
     const errors=tab==='errors',q=query.toLowerCase().trim()
     const rows=filterRows().filter(r=>{
       const s=report.sessions[r.s]
-      return (!errors||r.kind)&&(!model||r.model===model)&&(!session||s.label===session)&&(!result||(r.kind||'usage')===result)
-        &&(!q||[r.model,sessionLabel(s),stamp(r.t,true),r.reason].join(' ').toLowerCase().includes(q))
+      return (!errors||r.kind)&&(!model||r.model===model)&&(!session||s.label===session)&&(!result||(result==='cache'?!!r.alert:(r.kind||'usage')===result))
+        &&(!q||[r.model,sessionLabel(s),stamp(r.t,true),r.reason,r.alert].join(' ').toLowerCase().includes(q))
     })
     const n=rows.length,pages=Math.ceil(n/40)
     pageNo=Math.min(pageNo,Math.max(0,pages-1))
@@ -165,7 +167,7 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
     return table(titles,rows.slice(pageNo*40,pageNo*40+40).map(r=>{
       const s=report.sessions[r.s]
       const first=`<td>${stamp(r.t,true)}</td><td title="${esc(sessionLabel(s))}">${esc(r.model)}<small>${esc(sessionLabel(s))}</small></td>`
-      const label=r.kind==='retry'?'重试':r.kind?'错误':'已记录'
+      const label=r.kind==='retry'?'重试':r.kind?'错误':r.alert?`<span class="cache-alert" title="同一会话、同一模型，3 分钟内命中率从 ${pct(r.previousHit)} 降至 ${pct(ratio(r.cached,r.input))}。仅作提示。">${esc(r.alert)}</span>`:'已记录'
       const speed=r.ms&&r.output?dec(r.output*1000/r.ms)+' tok/s':'—'
       const rest=errors?`<td>${esc(r.reason)}</td><td>${button('复制错误摘要','copy','copy="error"')}</td>`:
         `<td class="${r.kind?'bad':'good'}">${label}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(r.cached)}</td><td>${pct(ratio(r.cached,r.input))}</td><td>${amount(r.output)}</td><td>${money(r.cost)}</td>`
@@ -182,10 +184,16 @@ const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:
         const start=w.reset-w.min*60000
         const canEstimate=valid&&start>0&&start<=q.t
         const s=canEstimate?summarize(report.rows.filter(r=>r.t>=start&&r.t<=q.t&&(prefs.cli||!report.sessions[r.s].cli))):null
-        return block(windowName(w.min),`<strong>${valid?pct(left):'已过期'}</strong><div class="bar"><i style="width:${valid?left:0}%"></i></div>
+        const pace=canEstimate?100*(w.reset-q.t)/(w.min*60000):null
+        const complete=s?.count&&!report.unreadable&&(!report.omitted||report.rows.at(-1)?.t<start)
+        const project=complete&&w.used>=1&&w.used<=100&&report.currentQuota
+        const estimate=project?amount(s.total*100/w.used)+' Token'+(s.priced===s.count?' · '+money(s.cost*100/w.used):''):''
+        const marker=pace==null?'':`<span style="left:${pace}%" title="按时间均匀消耗，快照时应剩 ${pct(pace)}"></span>`
+        return block(windowName(w.min),`<strong>${valid?pct(left):'已过期'}</strong><div class="bar"><i style="width:${valid?left:0}%"></i>${marker}</div>
         <div class="line"><small>${valid?'已用 '+pct(w.used):'等待新记录'}</small><small>${w.reset?stamp(w.reset)+' 重置':'未返回重置时间'}</small></div>
-        ${s?`<div class="quota-meta">${ico('stack')}同期本机用量 ${amount(s.total)} Token　${money(s.cost)}</div>`:''}`,`<span class="sub">剩余</span>`,'budget')
-      }).join('')}</div><small class="note">只列出 Codex 上报的窗口。同期用量按本机日志汇总，可能包含其他账号。过期快照不推算新余额。</small>`
+        ${s?`<div class="quota-meta">${ico('stack')}同期本机用量 ${amount(s.total)} Token　${money(s.cost)}</div>`:''}
+        ${estimate?`<div class="quota-meta projection" title="用快照周期内的本机用量除以已用比例。实际额度会随模型和请求变化。">${ico('gauge')}按当前用量估算满额约 ${estimate}</div>`:''}`,`<span class="sub">剩余</span>`,'budget')
+      }).join('')}</div><small class="note">竖线表示快照时按时间均匀消耗应剩的比例。当前会话上报已用至少 1% 且记录完整时，按本机同期用量估算满额，可能包含其他账号，仅供参考。</small>`
   }
   let requestSeq=Date.now(),reportOwner,queuedPaint=false
   function changeHistoryScope(){

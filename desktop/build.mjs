@@ -25,6 +25,7 @@ for(const name of ['tokenizer.mjs','context.mjs'])copy('../lib/'+name,'backend/'
 copy('../lib/LICENSE-tokenizer','licenses/LICENSE-tokenizer')
 copy('native.mjs','main.mjs')
 copy('assets/tray.ico','tray.ico')
+copy('activation.cs','activation.cs')
 copy('assets/tray-inter.ttf','tray-inter.ttf')
 for(const name of ['native-common.ps1','install.cmd','uninstall.cmd','LICENSE'])copy('../'+name,name)
 for(const name of ['install.ps1','uninstall.ps1','start.ps1','tray-build.ps1']){
@@ -37,5 +38,5 @@ const glyphs=Object.entries(JSON.parse(read('assets/tray-icons.json'))).map(([na
 fs.writeFileSync('dist/tray.cs','\ufeff'+read('tray.cs')+'\n'+read('tray-menu.cs')+
   '\nstatic class TrayGlyphs { public static readonly System.Collections.Generic.Dictionary<string,string> Map = new System.Collections.Generic.Dictionary<string,string> {'+glyphs.join(',\n')+'}; }\n')
 copy('README.md','README.md')
-fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.9.1',variant:'desktop',license:'MIT',type:'module'},null,2))
-console.log('Built codex-powertools desktop 0.9.1 in desktop/dist')
+fs.writeFileSync('dist/package.json',JSON.stringify({name:'codex-powertools',version:'0.10.0',variant:'desktop',license:'MIT',type:'module'},null,2))
+console.log('Built codex-powertools desktop 0.10.0 in desktop/dist')

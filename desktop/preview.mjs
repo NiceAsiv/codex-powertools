@@ -37,7 +37,7 @@ body.dark{background:#1b1b1e;color:#f3f3f4}body.dark aside{background:#171719}bo
 <button data-sidebar-destination="builtin:skills">${icon('squares-four')}插件</button>
 </aside>
 <main data-codex-composer-root data-composer-placement="thread" data-above-composer-conversation-id="019bfe00-0000-7000-8000-010000000001"><p class="tip">悬停查看上下文或速度，单击固定卡片</p>
-<footer><div class="placeholder">向 Codex 发送消息</div>
+<footer data-composer-surface-variant="preview"><div class="placeholder">向 Codex 发送消息</div>
 <div class="controls" data-composer-footer-responsive><div class="flex"><div class="left">${icon('plus')}</div>
 <span><span class="model" data-composer-navigation-target="reasoning">GPT-5.4 <span>高</span> ${icon('caret-down')}</span></span>
 </div><div class="tools col-start-3">${icon('microphone')}<div class="send" data-composer-navigation-target="send">${icon('arrow-up')}</div></div>
@@ -68,6 +68,7 @@ function historySample(){
     const input=30000+(i*181)%80000,output=600+(i*173)%2600
     rows.push({model,s:i%9<5?0:i%9<8?1:2,t,input,output,total:input+output,cached:Math.floor(input*.932),ms:output*9+i,ttft:1480+i})
   }
+  Object.assign(rows[0],{cached:0,alert:'缓存清空',previousHit:93.2})
   for(let i=1;i<=2;i++)rows.push({kind:i===1?'error':'retry',reason:i===1?'请求超时':'自动重试',s:0,t:now-10*i*hour,model:'gpt-5.4'})
   return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,currentQuota:true,sessions:['Compass','Orbit','Atlas'].map((project,i)=>({project,label:'demo-0'+i,current:!i,cli:i===2}))}
 }

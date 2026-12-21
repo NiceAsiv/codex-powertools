@@ -116,6 +116,12 @@
 .note{line-height:19px}
 .bar{height:7px;margin:16px 0 10px;overflow:hidden;background:var(--cell);border-radius:10px}
 .bar i{display:block;border-radius:inherit;height:100%;background:var(--blue)}
+.budget .bar{position:relative;overflow:visible}
+.budget .bar span{position:absolute;top:-3px;height:13px;width:2px;background:var(--text,currentColor);border-radius:2px;transform:translateX(-50%)}
+.budget .projection{margin-top:6px}
+.tile .sub .cache-alert,.cache-alert{color:var(--warn);min-height:0;padding:0;font:inherit}
+.tile button.cache-alert:hover{text-decoration:underline}
+.tile .sub .saving{color:var(--green)}
 .quota-meta{margin-top:20px;gap:8px;font-size:12px;color:var(--sub)}
 .workspace [data-settings] .sheet{background:var(--canvas)}
 .section-label:not(:first-child){margin-top:8px}

@@ -13,6 +13,7 @@ const key='codex-powertools.display.v1'
     blend:['general',18,'混合强度','调整消息底色浓度。',[5,50]],
     quick:['motion',false,'标题栏快捷入口','侧栏收起时也能直接打开概览。'],
     glow:['motion',false,'工作时输入框流光','仅在生成时显示，跟随系统减少动态效果偏好。'],
+    halo:['motion','off','输入框额度光环','沿边框显示剩余额度。自动模式取剩余比例最低的有效窗口。',{off:'关闭',auto:'自动',hour:'5 小时',week:'周限额'}],
     dates:['motion',false,'侧栏会话日期','在支持的本地会话旁标记创建日期。'],
     hover:['motion',true,'悬停查看明细','关闭后仍可单击固定明细卡片。'],
     context:['stats',true,'上下文圆环','显示当前对话占用的窗口比例。'],
@@ -160,6 +161,6 @@ const key='codex-powertools.display.v1'
     }
     if(!filter&&group==='system')rows+=`<div class="sheet"><div class="option"><div><b>迁移设置</b><small>只包含界面偏好。粘贴之前复制的 JSON 即可导入。</small></div><div class="actions"><button class="pill" data-copy="config">复制配置</button><button class="pill" data-import>导入配置</button></div></div>
     <div class="import" hidden><textarea aria-label="粘贴 JSON 配置" placeholder="粘贴 JSON 配置" maxlength="12000"></textarea><button class="pill" data-apply>应用配置</button></div>
-    <div class="option"><div><b>Codex PowerTools</b><small>统计在本机完成。清除单价不会影响用量记录。</small></div><span class="tag">v0.9.1</span></div></div>`
+    <div class="option"><div><b>Codex PowerTools</b><small>统计在本机完成。清除单价不会影响用量记录。</small></div><span class="tag">v0.10.0</span></div></div>`
     return rows||empty('没有匹配的设置','试试搜索「额度」或「气泡」')
   }

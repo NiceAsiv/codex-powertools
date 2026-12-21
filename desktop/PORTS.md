@@ -1,6 +1,6 @@
 # 从 Agy 和 Codex++ 到 Codex PowerTools
 
-对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.9.1 中的对应入口。两款原工具都不需要运行。
+对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.10.0 中的对应入口。两款原工具都不需要运行。
 
 ## 在哪里找
 
@@ -9,6 +9,10 @@
 | 看今天或本轮用了多少 | 概览 → 时间范围 | 查询本机日志，可选择单个会话或按日期筛选 |
 | 找出用量高的项目 | 概览 → 项目用量统计 | 切换 Token、次数、费用，点项目名进入请求事件 |
 | 看最近一次请求 | 请求事件 | 每页 40 条，可按会话、模型、结果或关键字筛选 |
+| 排查缓存下降 | 概览 → 缓存异常 | 参考 [Agy 缓存判断](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/dashboard.mjs#L466)，按模型和本地会话分开比较，压缩后重置 |
+| 估算缓存节省 | 概览 → 估算费用 | 参考 [Agy 单价差额](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/pricing.mjs#L85)，沿用当前模型的长短上下文定价或自定义单价 |
+| 看额度消耗节奏 | 额度 | 参考 [Agy 额度面板](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/native-panels.js)，竖线标出匀速参考值，已用至少 1% 时估算满额用量 |
+| 在输入框边缘看余额 | 设置 → 动效与侧栏 → 输入框额度光环 | 参考 [Agy 光环](https://github.com/WhiteBr1ck/agy-powertools/blob/main/lib/native-ui.js#L10269)，关闭时移除，只使用当前会话有效额度 |
 | 排查错误 | 错误事件 | 只显示脱敏的类别与时间，可复制摘要 |
 | 看还能用多少 | 额度 | 显示上报的 5 小时或周窗口和重置时间。切换账号后留意快照时间 |
 | 换算费用 | 价格 | 按 [OpenAI 标准价](https://developers.openai.com/api/docs/pricing) 估算，保留本机自定义价格。自动刷新失败时沿用已有快照 |

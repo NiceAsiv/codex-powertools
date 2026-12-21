@@ -9,7 +9,7 @@ function Get-PTApp {
  $exe=Join-Path $pkg.InstallLocation $rel
  if(!(Test-Path -LiteralPath $exe -PathType Leaf)){throw '找不到 Codex 可执行文件。'}
  $dirs=@("$env:LOCALAPPDATA\Packages\$($pkg.PackageFamilyName)\LocalCache\Roaming\Codex","$env:APPDATA\Codex")
- [pscustomobject]@{Exe=$exe;Name=[IO.Path]::GetFileNameWithoutExtension($exe);Profiles=$dirs;Version=$pkg.Version}
+ [pscustomobject]@{Exe=$exe;AppId=($pkg.PackageFamilyName+'!App');Name=[IO.Path]::GetFileNameWithoutExtension($exe);Profiles=$dirs;Version=$pkg.Version}
 }
 function Get-PTRuntime($app){
  $candidates=@((Join-Path (Split-Path $app.Exe) 'resources\cua_node\bin\node.exe'))
@@ -73,11 +73,12 @@ function Get-PTShortcut($lnkPath,$root){
  $s.Description=$ptDescription
  return $s
 }
-function Get-PTInstances($app){
+function Get-PTInstances($app,[switch]$IncludeOther){
  $session=(Get-Process -Id $PID).SessionId
  Get-CimInstance Win32_Process -Filter "Name='$($app.Name).exe' AND SessionId=$session" | ForEach-Object {
   if($_.ExecutablePath -eq $app.Exe){
    $kind=Get-PTLaunchKind $app $_.CommandLine
+   if($IncludeOther -and $kind -eq 'ignore' -and $_.CommandLine -notmatch '(?:^|\s)--type='){$kind='other'}
    if($kind -ne 'ignore'){[pscustomobject]@{Kind=$kind;Owner=$_.ProcessId}}
   }
  }

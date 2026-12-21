@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>模型名旁边看上下文和速度，侧栏里查用量、额度和请求明细。</p>
-  <p>v0.9.1 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.10.0 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
@@ -25,11 +25,13 @@
 
 从侧栏打开 **PowerTools**。在概览里选时间，按模型和项目查看用量。点项目名可以查看它的请求。要看刚才那段对话，点「当前会话」。
 
+**缓存** 在概览里看复用输入约省了多少钱。点「缓存异常」查看短时间内命中率明显下降的请求。
+
 **额度** 显示 Codex 上次返回的剩余比例和重置时间。**价格** 从 [OpenAI 官方价格表](https://developers.openai.com/api/docs/pricing) 更新。未公布单价的模型显示「—」，也可以自己填。费用按标准 API 单价估算。
 
 ![深色时间菜单](desktop/picker-dark.png)
 
-**设置** 可以搜索。想让输入框更简洁，可以只留圆环，或选「仅图标」。用户气泡、工作流光、每轮用时和底栏统计默认关闭。
+**设置** 可以搜索。想让输入框更简洁，可以只留圆环，或选「仅图标」。用户气泡、工作流光、额度光环、每轮用时和底栏统计默认关闭。
 
 [设置清单与迁移说明](desktop/PORTS.md) · [查看深色预览](desktop/overview-dark.png)
 
@@ -53,19 +55,19 @@ npm run build:desktop
 cd desktop\dist
 ```
 
-希望继续用原来的 Codex 图标，可以启用托盘助手。
+如果希望 PowerTools 随 Windows 登录启动，在安装目录执行以下命令。
 
 ```powershell
-powershell.exe -NoProfile -File .\install.ps1 -EnableTray -ReopenAfterExit
+powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 ```
 
-装好后，在 Codex 里按 **Ctrl+Q** 完全退出一次，等它自己重开。以后从开始菜单搜索 **Codex PowerTools** 就能直接打开增强版，可以把该入口固定到任务栏。
+保留 Windows 自带的白色 ChatGPT 商店入口。已连接的窗口升级后会自动接回，不用退出。
 
-原来的 Codex 图标仍可用。助手会尝试把新开的普通窗口切换到增强模式。遇到新输入时，保留窗口，等你主动退出后重开一次。点托盘图标可查看状态或取消本次重开。
+从原图标打开的普通窗口没有调试参数。要加载侧栏，请点托盘里的绿色滑杆，选「下次退出后重开一次」。保存工作，按 **Ctrl+Q** 完全退出，助手会请 Windows 打开同一个商店应用。可随时取消这次重开。没有预约时，退出后不会自动重开。
 
 <p><img src="desktop/tray-light.png" width="300" alt="等待主动退出的托盘面板">　<img src="desktop/tray-dark.png" width="300" alt="已连接时的托盘面板"></p>
 
-如果不需要随登录启动，首次安装运行 `install.cmd`，通过桌面的 **Codex PowerTools** 打开。
+如果不需要随登录启动，首次安装运行 `install.cmd`，完全退出客户端后在安装目录运行 `start.ps1`。
 
 ## 数据说明
 

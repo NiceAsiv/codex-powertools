@@ -17,10 +17,9 @@ try {
   # Only provide the parent, exactly as Get-PTApp does on the Store build.
   # Passing the final user-data-dir here masked a missing web\Codex lookup.
   $app.Profiles=@($profileRoot)
-  & "$PSScriptRoot\dist\tray-build.ps1" -OutputFile "$case\test.dll" -Library
-  [void][Reflection.Assembly]::Load([IO.File]::ReadAllBytes("$case\test.dll"))
-  $launch=[LaunchGuard]::DesktopStart($app.Exe)
-  if($launch.Arguments -ne $ptFlags){throw 'Launch flags do not match the classifier'}
+  # An isolated test profile can only be supplied by the test harness.
+  $launch=New-Object Diagnostics.ProcessStartInfo -ArgumentList $app.Exe,$ptFlags
+  $launch.UseShellExecute=$false
   $launch.Arguments='--user-data-dir="'+$profilePath+'" --no-first-run '+$launch.Arguments
   $launch.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
   $child=[Diagnostics.Process]::Start($launch)

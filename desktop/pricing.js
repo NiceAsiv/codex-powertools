@@ -18,12 +18,14 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
   }
   const officialRate=m=>Object.hasOwn(official.rates,m)?official.rates[m]:null
   function charge(r){
+    r.saved=null
     if(r.kind||!num(r.cached)||r.input<r.cached+(r.written??0))return null
     const bands=officialRate(r.model)
     const rate=prices.get(r.model)??(r.input>official.limit&&bands?.long?bands.long:bands?.short)
     if(!rate)return null
     const counts=[r.input-r.cached-(r.written??0),r.output,r.cached,r.written??0]
     if(counts.some((n,i)=>n>0&&!num(rate[i])))return null
+    if(r.cached>0&&num(rate[0])&&num(rate[2]))r.saved=r.cached*Math.max(0,rate[0]-rate[2])/1e6
     return counts.reduce((v,n,i)=>v+n*(rate[i]??0),0)/1e6
   }
   function requestPricing(manual=false){

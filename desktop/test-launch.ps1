@@ -1,62 +1,42 @@
-# No live client, ports or tray entry. Emulate process handles and timeouts.
+# Isolated startup decisions. No real activation, window input or process termination.
 $ErrorActionPreference='Stop'
+$here=$PSScriptRoot
 $oldLocation=Get-Location
-try{
-  . "$PSScriptRoot\dist\start.ps1"
-  $app=[pscustomobject]@{Exe='C:\WindowsApps\OpenAI.Codex\app\ChatGPT.exe'}
-  $enabled="$PSScriptRoot\dist\package.json"
-  $forceEnabled="$PSScriptRoot\dist\no-such-file"
+try {
+  . "$here\dist\start.ps1"
+  $enabled="$here\dist\package.json"
+  $app=[pscustomobject]@{Exe='C:\WindowsApps\OpenAI.Codex\app\ChatGPT.exe';AppId='OpenAI.Codex_2p2nqsd0c76g0!App'}
+  $plain=[pscustomobject]@{Kind='plain';Owner=170}
+  $enhanced=[pscustomobject]@{Kind='enhanced';Owner=170}
+  $bornAt=[datetime]::UtcNow
+  $client=[pscustomobject]@{Path=$app.Exe;StartTime=$bornAt;HasExited=$false}
+  $script:opens=0
   function Write-PTState($value){$script:result=$value}
-  $permitTray=$true
-  function Test-PTTray($birth){return $permitTray}
-  function Test-PTIdle($process,$window){return !$fixture.Active}
-  $birth=[DateTime]::UtcNow.AddSeconds(-3)
-  $fixture=[pscustomobject]@{Id=44;Path=$app.Exe;StartTime=$birth;HasExited=$false;MainWindowHandle=[IntPtr]123;Responding=$true;Attempts=0;Exit=$true;Forced=0;Active=$false;After=''}
-  Add-Member -InputObject $fixture -MemberType ScriptMethod -Name Refresh -Value {}
-  Add-Member -InputObject $fixture -MemberType ScriptMethod -Name CloseMainWindow -Value {$this.Attempts++;return $true}
-  Add-Member -InputObject $fixture -MemberType ScriptMethod -Name WaitForExit -Value {
-    param($ms)
-    if($ms -gt 8000){throw 'excessive wait'}
-    if($this.After -eq 'activity'){$this.Active=$true}
-    if($this.After -eq 'replace'){$this.StartTime=$this.StartTime.AddMilliseconds(1)}
-    if($this.After -eq 'multi'){$script:single=$false}
-    return $this.Exit
+  function Get-PTApp {return $app}
+  function Get-PTInstances {return $list}
+  function Get-Process {return $client}
+  function Start-PTStore {$script:opens++;return $null}
+  function Get-PTRuntime {throw 'Unexpected attach'}
+  function Assert-State($want,$n=0){
+    $script:result=''
+    Start-PTDesktop
+    if($result -ne $want -or $opens -ne $n){throw "Expected $want ($n), got $result ($opens)"}
   }
-  Add-Member -InputObject $fixture -MemberType ScriptMethod -Name Kill -Value {$this.Forced++;$this.Exit=$true}
-  $single=$true
-  function Test-PTSingleMain($app,$owner){return $single}
-  if((Get-PTLaunchKind $app ('"'+$app.Exe+'"')) -ne 'plain'){throw 'ordinary app'}
-  if((Get-PTLaunchKind $app ('"'+$app.Exe+'" '+$ptFlags)) -ne 'enhanced'){throw 'enhanced app'}
-  foreach($flag in '--type=renderer','--user-data-dir=test','--remote-debugging-port=9222','codex://open'){
-    if((Get-PTLaunchKind $app ('"'+$app.Exe+'" '+$flag)) -ne 'ignore'){throw $flag}
-  }
-  if(Request-PTClose $app $fixture ($birth.Ticks+1)){throw 'reused PID'}
-  $single=$false
-  if(Request-PTClose $app $fixture $birth.Ticks){throw 'multiple instances'}
-  $single=$true
-  $fixture.StartTime=$birth.AddMinutes(-1)
-  if(Request-PTClose $app $fixture $fixture.StartTime.Ticks){throw 'existing process'}
-  $fixture.StartTime=$birth
-  $fixture.Responding=$false
-  if(Request-PTClose $app $fixture $birth.Ticks){throw 'unresponsive process'}
-  $fixture.Responding=$true
-  if($fixture.Attempts -ne 0){throw 'unexpected close request'}
-  $fixture.Exit=$false
-  if((Request-PTClose $app $fixture $birth.Ticks) -or $fixture.Attempts -ne 1){throw 'did not skip close refusal'}
-  $fixture.Exit=$true
-  if(!(Request-PTClose $app $fixture $birth.Ticks) -or $fixture.Attempts -ne 2){throw 'normal close'}
-  if($fixture.Forced){throw 'default is opt-out'}
-  $forceEnabled=$enabled
-  $fixture.Exit=$false
-  $permitTray=$false
-  if(Request-PTClose $app $fixture $birth.Ticks){throw 'tray owner mismatch'}
-  $permitTray=$true
-  foreach($action in 'activity','replace','multi'){
-    $fixture.After=$action
-    if((Request-PTClose $app $fixture $birth.Ticks) -or $fixture.Forced){throw "escalation allowed: $action"}
-    $fixture.Active=$false;$fixture.StartTime=$birth;$single=$true
-  }
-  $fixture.After=''
-  if(!(Request-PTClose $app $fixture $birth.Ticks) -or $fixture.Forced -ne 1 -or $script:result -ne 'closed-after-timeout'){throw 'escalation guard'}
-  Write-Output 'OK: opt-in only, PID reuse, new input, multi-instance, tray owner, opt-out, normal close, one timeout fallback'
-}finally{Set-Location -LiteralPath $oldLocation.Path}
+  $cmd='"'+$app.Exe+'"'
+  if((Get-PTLaunchKind $app $cmd) -ne 'plain' -or (Get-PTLaunchKind $app "$cmd $ptFlags") -ne 'enhanced' -or
+    (Get-PTLaunchKind $app "$cmd --type=renderer") -ne 'ignore'){throw 'Classification failed'}
+  $list=@($plain); $ResumeOwner=170; $Born=$bornAt.Ticks
+  Assert-State 'not-enhanced'
+  $Born--; Assert-State 'client-changed'
+  $Born++; $ResumeOwner=171; $list=@($enhanced); Assert-State 'client-changed'
+  $list=@(); Assert-State 'client-changed'
+  $ResumeOwner=0; $list=@($plain,$enhanced); Assert-State 'multiple-clients'
+  $list=@($plain); $AutoOpen=$true; Assert-State 'not-enhanced'
+  $list=@([pscustomobject]@{Kind='other';Owner=172}); Assert-State 'not-enhanced'
+  $list=@(); Assert-State 'cancelled' 1
+  $source=(Get-Content -Raw "$here\dist\tray.cs")+(Get-Content -Raw "$here\dist\start.ps1")
+  if($source -match 'Kill\(|CloseMainWindow|GetLastInputInfo|SetCurrentProcessExplicitAppUserModelID|Start-Process -FilePath \$app.Exe|Process.Start\(observed'){throw 'Unexpected client manipulation'}
+  $install=Get-Content -Raw "$here\dist\install.ps1"
+  if($install -match '\$startLink\.Save\(|Get-PTShortcut|User Pinned'){throw 'Unexpected launcher shortcut'}
+  Write-Output 'OK: existing, mixed, replaced and competing clients, one explicit activation, no forced close or extra launchers'
+} finally {Set-Location -LiteralPath $oldLocation}

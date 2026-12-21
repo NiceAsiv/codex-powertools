@@ -75,6 +75,7 @@ async function inspect(panel,layout,history,prices){
         page.querySelector('[data-tab=events]')?.click()
         result.requests=!!page.querySelector('.events tbody td')
         const filter=page.querySelector('[data-filter=result]')
+        result.cacheFilter=!!filter?.querySelector('option[value="cache"]')
         if(filter){
           filter.value='usage'
           filter.dispatchEvent(new Event('change',{bubbles:true}))
@@ -82,6 +83,7 @@ async function inspect(panel,layout,history,prices){
         }
         page.querySelector('[data-tab=quota]')?.click()
         result.quota=!!page.querySelector('.budget')
+        result.pace=!!page.querySelector('.budget .bar span')
         if(prices){
           page.querySelector('[data-tab=prices]')?.click()
           page.querySelector('[data-reprice]')?.click()
@@ -117,7 +119,7 @@ for(const tab of targets){
     if(report.entries===1&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
       report.speedVisible&&(report.beforeActions||report.separate)
       &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
-      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered)
+      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter)
       &&(!process.argv.includes('--refresh-prices')||report.fetched&&report.hasPrices&&report.picker&&report.immediate)
       &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}

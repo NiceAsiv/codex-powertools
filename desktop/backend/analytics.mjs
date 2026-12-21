@@ -21,8 +21,23 @@ function issue(p){
   ])if(pattern.test(message))return label
   return p.type.includes('retry')?'自动重试':'请求错误'
 }
+// Agy dashboard.mjs, annotateCacheAnomalies (MIT). Codex input already
+// includes cache reads. Keep only the previous sample per model in this log.
+function checkCache(c,r){
+  if(r.model==='未知模型'||r.input<2000||r.cached==null||r.cached>r.input)return
+  const prev=c.prior.get(r.model),hit=r.cached*100/r.input
+  if(prev&&r.t>=prev.t&&r.t-prev.t<=180000&&r.input>=Math.max(4000,.6*prev.input)){
+    if(prev.cached>=4000&&prev.hit>=50){
+      if(!r.cached)r.alert='缓存清空'
+      else if(prev.hit-hit>=40&&hit<20&&r.cached<prev.cached/2)r.alert='命中骤降'
+    }else if(!r.cached&&prev.seen&&(prev.alert||prev.input>=16000))r.alert='连续未命中'
+    if(r.alert)r.previousHit=prev.hit
+  }
+  c.prior.set(r.model,{t:r.t,input:r.input,cached:r.cached,hit,seen:r.cached>0||!!prev?.seen,alert:!!r.alert})
+}
 function project(c,x){
   const t=Date.parse(x.timestamp),p=x.payload
+  if(x.type==='compacted'||x.type==='event_msg'&&p?.type==='context_compacted'){c.prior.clear();return}
   if(!p||!Number.isFinite(t))return
   if(x.type==='session_meta'){
     if(typeof p.cwd==='string')c.project=shortName(p.cwd)
@@ -80,6 +95,7 @@ function project(c,x){
   const elapsed=c.start?t-c.start-c.pause-(c.tools.size?t-c.busy:0):0
   const row={t,model:c.model,input,output,cached,written,total:count(u.total_tokens)??input+output,
     ms:elapsed>=100&&elapsed<3600000?elapsed:null}
+  checkCache(c,row)
   if(!c.first)c.first=row
   c.rows.push({row,id})
   c.start=t;c.pause=0
@@ -104,7 +120,7 @@ export function scan(dir,selected,cache=new Map()){
       const key=hash(path.relative(dir,file))
       let c=cache.get(key)
       if(!c||c.birth!==st.birthtimeMs||c.ino!==st.ino||st.size<c.size||st.size===c.size&&st.mtimeMs!==c.mtime){
-        c={offset:0,birth:st.birthtimeMs,model:'未知模型',rows:[],tools:new Set(),seen:new Set(),pause:0}
+        c={offset:0,birth:st.birthtimeMs,model:'未知模型',rows:[],prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
       }
       if(c.size!==st.size){
         cache.dirty=true
@@ -112,8 +128,9 @@ export function scan(dir,selected,cache=new Map()){
       }
       if(c.size!==st.size)for(const line of completeLines(file,c,st.size)){
         const head=line.subarray(0,360).toString()
-        if(!/token_usage_record|session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|rate_limits|error|retry|call/.test(head))continue
+        if(!/token_usage_record|session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|rate_limits|error|retry|call|compacted/.test(head))continue
         if(line.length>131072){
+          if(/"type"\s*:\s*"(?:context_)?compacted"/.test(head))c.prior.clear()
           const type=head.match(/"payload":\{"type":"([^"]+call_output)"/)?.[1]
           if(type)project(c,{type:'response_item',timestamp:head.match(/"timestamp":"([^"]+)"/)?.[1],payload:{type,call_id:head.match(/"call_id":"([^"]+)"/)?.[1]}})
           continue
@@ -156,6 +173,8 @@ export function readIndex(file){
     if(json.slice(0,16)!==hash(json.slice(16)))return cache
     for(const [key,c] of JSON.parse(json.slice(16))){
       if(!Array.isArray(c.rows)||!Number.isSafeInteger(c.offset)||c.offset<0||c.offset>c.size)throw Error()
+      if(!Array.isArray(c.prior))continue
+      c.prior=new Map(c.prior)
       c.tools=new Set(c.tools)
       c.seen=new Set(c.rows.map(v=>v.id).filter(Boolean))
       c.first=c.rows[c.first]?.row??null
@@ -168,7 +187,7 @@ export function writeIndex(file,cache){
   if(!file||!cache.dirty)return
   const tmp=file+'.'+process.pid+'.tmp'
   try{
-    const json=JSON.stringify(Array.from(cache,([k,c])=>[k,{...c,tools:[...c.tools],seen:undefined,
+    const json=JSON.stringify(Array.from(cache,([k,c])=>[k,{...c,prior:[...c.prior],tools:[...c.tools],seen:undefined,
       first:c.first?c.rows.findIndex(v=>v.row===c.first):-1}]))
     if(Buffer.byteLength(json)>64*1024*1024-16)return
     fs.mkdirSync(path.dirname(file),{recursive:true})
