@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-Windows 商店版 Codex · v0.10.4 · MIT
+Windows 商店版 Codex · v0.10.5 · MIT
 
 输入框里，模型名旁边的圆环显示当前对话用了多少上下文。把鼠标移到百分比上看明细，移到速度上看最近的请求。单击可以固定，按 Esc 收起。窄窗口里会先省略速度单位，再把两组数字放到单独一行。
 
@@ -53,9 +53,9 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 在托盘开启「冷启动自动接管」，或安装时加 `-TakeOverNewWindows`。默认关闭。按 Ctrl+Q 后，助手会等你再点原来的白色图标。无需新建快捷方式，任务栏和开始菜单里的普通启动都适用。
 
 - 仅处理助手开始监测后新开的单个商店版窗口。首次发现可见窗口须在进程启动后 30 秒内。可识别商店更新后的 `--codex-update-attempt=<UUID>` 标记。自定义配置目录、未知参数和多个实例会跳过。已带 PowerTools 参数的窗口直接连接。
-- 检查商店版本和运行环境期间若有桌面输入，最多等 5 秒，让桌面连续空闲 2 秒。同时检查新进程启动后会话文件是否有写入，只查修改时间。检测到写入或无法确认时跳过。准备结束后，助手会连续两次核对进程、窗口和输入，此后有新输入就停止接管。
-- 助手先请求正常关闭，再用同一商店应用标识重开一次。窗口可能短暂消失。等待期间请先别移动鼠标或打字。7.5 秒后若进程仍在，助手会复核进程、启动时间、路径、用户会话和开关。仅在窗口已隐藏且没有新输入时，才可能强制结束该主进程一次。**未保存的内容可能丢失**。
-- 暂停自动连接或关闭本项可以取消等待中的强退。遇到其他窗口或输入时会停止接管，普通窗口可能已缩到后台。再次点击原图标即可返回，保存工作后可按 Ctrl+Q 退出再试。
+- 参考 [Codex++ 的会话活动检查](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L623)，助手只看 `CODEX_HOME/sessions` 下 `.jsonl` 的修改时间，默认目录为 `%USERPROFILE%\.codex\sessions`。同一目录下的其他 Codex 会话和 CLI 也会计入。不采集全局键盘、鼠标或前台窗口信息。
+- 检测到最近 20 秒内有写入，托盘显示「等待 Codex 会话空闲」。每 2 秒复查一次，新写入会重新计时。空闲后复核同一个进程及其窗口，等待时间不计入首次启动时限。暂停、关闭接管、手动退出或进程更换会取消本次等待。无法核实会话目录时跳过接管。
+- 助手先请求正常关闭，再用同一商店应用标识重开一次。窗口可能短暂消失。7.5 秒后若进程仍在，助手会复核进程、启动时间、路径、用户会话和开关。如有新写入，继续等到空闲。仅在窗口已隐藏且会话空闲时，才可能强制结束该主进程一次。文件修改时间无法识别未发送的草稿或长期不写日志的任务，**未保存的内容可能丢失**。
 
 ## 登录时启动
 
@@ -65,9 +65,9 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 **登录冲突时允许强退**　默认关闭。若 ChatGPT 独立自启动抢先打开了普通实例，默认保留现状。可在托盘开启此项，或安装时加 `-ResolveLoginConflict`。该选项参考 [Codex++ 的登录复用](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/commands.rs#L4823)和[限时退出处理](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/apps/codex-plus-manager/src-tauri/src/auto_takeover.rs#L672)。
 
-- 仅检查与登录助手几乎同时启动的一个普通主进程。只在 Windows 桌面启动后 90 秒内、应用与助手启动时间相差很小、没有后续输入或额外窗口时请求正常关闭。已连接、多个实例、自定义参数和无法确认的进程一律跳过。
-- 等待 15 秒，后台自启没有主窗口时也会等待。到期仍未退出时，重新核对同一用户会话、进程、启动时间、路径和开关。有新输入或可见窗口就跳过。全部符合时最多结束一次该主进程，不结束进程树。**可能丢失尚未写入磁盘的内容**。
-- 打开前再次检查是否已有客户端。取消登录启动也会关闭冲突处理。助手不会更改 ChatGPT 的独立启动项或任务栏图标。登录后如已在操作电脑而跳过了接管，可通过「下次退出后重开一次」自行加载。
+- 仅检查在 Windows 桌面启动后 90 秒内、与登录助手几乎同时启动的一个普通主进程。采用与冷启动相同的会话空闲条件。已连接、多个实例、自定义参数和无法确认的进程一律跳过。
+- 等待 15 秒，后台自启没有主窗口时也会等待。到期仍未退出时，重新核对同一用户会话、进程、启动时间、路径和开关。会话写入期间继续等待，窗口可见时跳过强退。全部符合时最多结束一次该主进程，不结束进程树。**可能丢失尚未写入磁盘的内容**。
+- 打开前再次检查是否已有客户端。取消登录启动也会关闭冲突处理。助手不会更改 ChatGPT 的独立启动项或任务栏图标。
 
 ## 自动加载状态
 
@@ -90,8 +90,8 @@ powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1" -C
 | 来源 | 重点字段 |
 | --- | --- |
 | `src=tray` | `event=launch` 中的进程编号、窗口发现耗时和开关。`candidate=False` 表示未请求冷启动接管。 |
-| `src=launcher` | `probe=existing` 表示助手启动前已有窗口。`modes=store-update` 表示识别到更新标记。`event=defer` 表示等待输入稳定。`event=guard-armed` 后不再重置输入检查。 |
-| `src=launcher` | `blocked=` 显示停止原因。`new-input` 为检测到新输入，`still-visible` 为超时后窗口仍可见。`activated=` 和 `attached=` 分别显示商店返回的进程和实际连接的进程。`event=port` 记录本机连接检查结果。 |
+| `src=launcher` | `probe=existing` 表示助手启动前已有窗口。`modes=store-update` 表示识别到更新标记。`event=defer` 表示等待会话空闲，`event=resume` 表示准备复核。`phase=before-close` 和 `phase=timeout` 分别表示关窗前和超时后。 |
+| `src=launcher` | `blocked=` 显示停止原因。`sessions-unavailable` 为无法核实会话目录，`still-visible` 为超时后窗口仍可见。`activated=` 和 `attached=` 分别显示商店返回的进程和实际连接的进程。`event=port` 记录本机连接检查结果。 |
 | `src=renderer` | `event=targets` 显示匹配的页面数。`event=mount` 分别记录侧栏、输入框、可见性和暂停状态。`event=retry` 显示失败阶段。 |
 
 ## 本地数据

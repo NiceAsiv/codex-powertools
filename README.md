@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Codex PowerTools</h1>
   <p>模型名旁边看上下文和速度，侧栏里查用量、额度和请求明细。</p>
-  <p>v0.10.4 · Windows 10 / 11 · 商店版 Codex · MIT</p>
+  <p>v0.10.5 · Windows 10 / 11 · 商店版 Codex · MIT</p>
   <p><a href="#安装">安装</a> · <a href="desktop/README.md">使用与卸载</a> · <a href="https://github.com/citizenll/codex-powertools">上游项目</a></p>
 </div>
 
@@ -64,6 +64,8 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray -LaunchAtLogin
 **平时关窗**　点右上角的 ×，再从任务栏的白色 ChatGPT 图标返回。只要进程还在，PowerTools 就会接回侧栏。升级也不用退出。
 
 **完全退出**　想按 Ctrl+Q 退出后继续用原图标，开启托盘里的「冷启动自动接管」，或安装时加 `-TakeOverNewWindows`。助手会等你下次打开 ChatGPT，普通窗口可能短暂消失再重开。关闭请求超时后，助手可能强制结束刚隐藏的进程，未保存的内容可能丢失。[查看条件](desktop/README.md#冷启动自动接管)。不开启时，可以从托盘点「打开 Codex」。
+
+**会话还在写入**　托盘会显示「等待 Codex 会话空闲」。最后一次写入过去 20 秒后，助手自动复查原窗口。其他程序里的键盘和鼠标操作不影响接管。
 
 **两个登录项同时启动**　默认保留先打开的普通窗口。托盘里另有「登录冲突时允许强退」，仅用于登录时刚启动的单个普通实例，超时结束进程可能丢失未保存内容。[查看触发条件](desktop/README.md#登录时启动)
 

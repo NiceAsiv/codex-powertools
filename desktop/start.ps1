@@ -1,6 +1,6 @@
 param([switch]$Check, [long]$Born=0, [switch]$AutoOpen, [int]$ResumeOwner=0, [int]$LoginOwner=0,
-      [int]$WatchOwner=0, [uint32]$InputTick=0,
-      [ValidateSet('manual','resume','disabled','existing','age-limit','input-unavailable','fresh')][string]$Probe='manual',
+      [int]$WatchOwner=0,
+      [ValidateSet('manual','resume','disabled','existing','age-limit','fresh')][string]$Probe='manual',
       [ValidatePattern('^[0-9a-f]{12}$')][string]$RunId=([guid]::NewGuid().ToString('N').Substring(0,12)))
 $ErrorActionPreference='Stop'
 $traceClock=[Diagnostics.Stopwatch]::StartNew()
@@ -41,61 +41,25 @@ function Test-PTLogin {
   return (!$WatchOwner -and !$ResumeOwner -and (Test-PTTray $LoginOwner $loginFlag))
 }
 function Test-PTWatch {
-  return (!$LoginOwner -and $ResumeOwner -gt 0 -and $InputTick -gt 0 -and (Test-PTTray $WatchOwner $watchFlag))
+  return (!$LoginOwner -and $ResumeOwner -gt 0 -and (Test-PTTray $WatchOwner $watchFlag))
 }
 function Invoke-PTStoreActivation($app) {
   [StoreLaunch]::Activate($app.AppId,$ptFlags,$false)
 }
-function Test-PTFreshLogin($born,$trayBorn,$now,$retry){
-  $limit=if($retry){50000}else{30000}
-  $trayLimit=if($retry){30}else{12}
+function Test-PTFreshLogin($born,$trayBorn,$now){
   # Both starts must belong to this short login interval, never a later manual launch.
   return ($born -ge $trayBorn.AddSeconds(-25) -and $born -le $trayBorn.AddSeconds(2) -and
-    $now -ge $born -and $now -ge $trayBorn -and ($now-$born).TotalMilliseconds -le $limit -and
-    ($now-$trayBorn).TotalSeconds -le $trayLimit)
+    $now -ge $born -and $now -ge $trayBorn -and ($now-$born).TotalSeconds -le 30 -and
+    ($now-$trayBorn).TotalSeconds -le 12)
 }
-function Get-PTInputSample {
-  $stamp=[LoginCheck]::InputStamp()
-  [pscustomobject]@{Stamp=$stamp;Idle=[LoginCheck]::IdleMs($stamp);Foreground=[LoginCheck]::Foreground($ResumeOwner)}
-}
-function Get-PTSessionActivity($created) {
+function Get-PTSessionActivity {
   $homeDir=if($env:CODEX_HOME){$env:CODEX_HOME}else{Join-Path $env:USERPROFILE '.codex'}
-  [LoginCheck]::CheckSessionWrites((Join-Path $homeDir 'sessions'),$created.Ticks)
+  # Match Codex++'s USER_ACTIVE_WINDOW. Slide on every poll, including after
+  # WM_CLOSE. An old write must not keep a long-lived process busy forever.
+  [LoginCheck]::CheckSessionWrites((Join-Path $homeDir 'sessions'),[datetime]::UtcNow.AddSeconds(-20).Ticks)
 }
-function Get-PTReadyStamp($created){
-  # Preflight includes Store resolution, PowerShell startup and a Node version check.
-  # A changed desktop input timestamp here is not proof of a live Codex session.
-  $sample=Get-PTInputSample
-  if(!$sample.Stamp){Write-PTTrace 'blocked=input-unavailable';return 0}
-  Write-PTTrace "event=preflight-input changed=$($sample.Stamp -ne $InputTick) foreground=$($sample.Foreground) idleMs=$([math]::Min([double]$sample.Idle,10000.0))"
-  if($sample.Stamp -eq $InputTick){return $InputTick}
-  Write-PTTrace 'event=defer reason=preflight-input maxMs=5000'
-  for($j=0;$j -le 20;$j++){
-    if(!$sample.Stamp -or $sample.Idle -ge 2147483648){Write-PTTrace 'blocked=input-unavailable';return 0}
-    if($sample.Idle -ge 2000){
-      $activity=Get-PTSessionActivity $created
-      Write-PTTrace "event=session-check writes=$activity polls=$j"
-      if($activity -ne 'quiet'){Write-PTTrace 'blocked=session-activity-or-unknown';return 0}
-      return $sample.Stamp
-    }
-    if($j -eq 20){break}
-    Start-Sleep -Milliseconds 250
-    $sample=Get-PTInputSample
-  }
-  Write-PTTrace 'blocked=desktop-busy'
-  return 0
-}
-function Test-PTNoActivity($id,$allowed,$born){
-  if($WatchOwner){
-    $reason=[LoginCheck]::BlockReason($id,$allowed,$InputTick)
-    $sample=Get-PTInputSample
-    Write-PTTrace "event=input-check changed=$($sample.Stamp -ne $InputTick) foreground=$($sample.Foreground) idleMs=$([math]::Min([double]$sample.Idle,10000.0))"
-    if(!$reason -and $sample.Stamp -ne $InputTick){$reason='new-input'}
-    if($reason){return (Deny-PTCandidate $reason)}
-    return $true
-  }
-  return [LoginCheck]::Untouched($id,$allowed,$born.Ticks)
-}
+function Test-PTLoginTime($created){return [LoginCheck]::AtLogin($created.Ticks)}
+function Get-PTWindowBlock($id,$allowed){return [LoginCheck]::BlockReason($id,$allowed)}
 function Deny-PTCandidate($reason){
   $script:blocked=$reason
   Write-PTTrace "blocked=$reason"
@@ -116,49 +80,77 @@ function Test-PTCandidate($app,$p,$born,$trayBorn,$retry){
   $p.Refresh()
   if($p.HasExited -or $p.Path -ne $app.Exe -or $p.StartTime.ToUniversalTime() -ne $born -or
      $p.SessionId -ne $tray.SessionId){return (Deny-PTCandidate 'identity-changed')}
-  if($WatchOwner){
-    $age=([datetime]::UtcNow-$born).TotalSeconds
-    Write-PTTrace "event=window ageMs=$([long]($age*1000)) visible=$($p.MainWindowHandle -ne [IntPtr]::Zero) sameSession=True"
-    if($p.Id -ne $ResumeOwner -or $born -le $trayBorn -or $age -lt 0 -or $age -gt 45 -or
-       (!$retry -and $age -gt 36)){return (Deny-PTCandidate 'age-limit')}
-    if(!$retry -and ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding)){return (Deny-PTCandidate 'window-pending')}
-  }elseif(!(Test-PTFreshLogin $born $trayBorn ([datetime]::UtcNow) $retry)){return (Deny-PTCandidate 'login-window-expired')}
-  # At timeout, even one visible window vetoes the fallback.
+  if($WatchOwner -and !$retry -and ($p.MainWindowHandle -eq [IntPtr]::Zero -or !$p.Responding)){
+    return (Deny-PTCandidate 'window-pending')
+  }
   $allowed=if($retry){[IntPtr]::Zero}else{$p.MainWindowHandle}
-  if(Test-PTNoActivity $p.Id $allowed $born){Write-PTTrace "event=guard-ok retry=$retry";return $true}
-  if(!$script:blocked){return (Deny-PTCandidate 'activity-or-window')}
-  return $false
+  $reason=Get-PTWindowBlock $p.Id $allowed
+  if($reason){return (Deny-PTCandidate $reason)}
+  return $true
+}
+function Confirm-PTIdleCandidate($app,$p,$created,$trayBorn,$retry){
+  $stable=0
+  $transient=0
+  $phase=if($retry){'timeout'}else{'before-close'}
+  while($true){
+    # Check the original process and visible windows again after every wait.
+    if(!(Test-PTCandidate $app $p $created $trayBorn $retry)){
+      if(!$retry -and $WatchOwner -and $script:blocked -in 'window-pending','extra-window' -and ++$transient -lt 6){
+        $stable=0
+        Start-Sleep -Milliseconds 250
+        continue
+      }
+      return $false
+    }
+    $activity=Get-PTSessionActivity
+    Write-PTTrace "event=session-check phase=$phase writes=$activity quietSeconds=20"
+    if($activity -eq 'active'){
+      $stable=0
+      Write-PTState 'session-busy'
+      Write-PTTrace "event=defer phase=$phase reason=session-writes pollMs=2000"
+      $polls=0
+      do {
+        Start-Sleep -Milliseconds 2000
+        $polls++
+        if(!(Test-PTSwitch)){return (Deny-PTCandidate 'switch-off')}
+        if($p.HasExited -or $p.StartTime.ToUniversalTime() -ne $created){return (Deny-PTCandidate 'client-exited-or-replaced')}
+        $activity=Get-PTSessionActivity
+        if($polls%15 -eq 0){Write-PTTrace "event=session-wait phase=$phase writes=$activity polls=$polls"}
+      }while($activity -eq 'active')
+      if($activity -ne 'quiet'){return (Deny-PTCandidate "sessions-$activity")}
+      Write-PTTrace "event=resume phase=$phase reason=session-quiet polls=$polls"
+      # Revalidate even if waiting exceeded the initial new-process age limit.
+      continue
+    }
+    if($activity -ne 'quiet'){return (Deny-PTCandidate "sessions-$activity")}
+    if(!$retry -and $WatchOwner -and $stable -eq 0){
+      $stable=1
+      Start-Sleep -Milliseconds 250
+      continue
+    }
+    if(!(Test-PTSwitch) -or $p.HasExited){return (Deny-PTCandidate 'cancelled')}
+    Write-PTTrace "event=guard-armed phase=$phase"
+    return $true
+  }
 }
 function Resolve-PTConflict($app,$current){
   if($current.Kind -ne 'plain' -or !(Test-PTSwitch)){return $false}
   $p=Get-Process -Id $current.Owner -ErrorAction SilentlyContinue
   if(!$p){return $false}
   try{
+    # Hold the handle for this exact generation across a potentially long wait.
     $null=$p.Handle
     $created=$p.StartTime.ToUniversalTime()
-    if($WatchOwner -and $created.Ticks -ne $Born){return (Deny-PTCandidate 'birth-changed')}
     $trayBorn=(Get-Process -Id ($LoginOwner+$WatchOwner)).StartTime.ToUniversalTime()
-    # Freeze the post-preflight sample across both checks, WM_CLOSE and the
-    # entire timeout. No resampling or second close after this boundary.
     if($WatchOwner){
-      $InputTick=Get-PTReadyStamp $created
-      if(!$InputTick){return $false}
-      Write-PTTrace 'event=guard-armed'
-      $ready=$false
-      for($i=0;$i -lt 6;$i++){
-        if(Test-PTCandidate $app $p $created $trayBorn $false){
-          if($ready){break}
-          $ready=$true
-        }elseif($script:blocked -in 'window-pending','extra-window'){$ready=$false}
-        else{return $false}
-        Start-Sleep -Milliseconds 250
-      }
-      if($i -eq 6){return (Deny-PTCandidate 'window-unstable')}
-    }elseif(!(Test-PTCandidate $app $p $created $trayBorn $false)){return $false}
+      $age=([datetime]::UtcNow-$created).TotalSeconds
+      if($p.Id -ne $ResumeOwner -or $created.Ticks -ne $Born){return (Deny-PTCandidate 'birth-changed')}
+      if($created -le $trayBorn -or $age -lt 0 -or $age -gt 36){return (Deny-PTCandidate 'age-limit')}
+    }elseif(!(Test-PTFreshLogin $created $trayBorn ([datetime]::UtcNow)) -or !(Test-PTLoginTime $created)){
+      return (Deny-PTCandidate 'login-window-expired')
+    }
+    if(!(Confirm-PTIdleCandidate $app $p $created $trayBorn $false)){return $false}
     if($WatchOwner){Write-PTState 'cold-wait'}else{Write-PTState 'login-wait'}
-    if($WatchOwner -and (Get-PTInputSample).Stamp -ne $InputTick){return (Deny-PTCandidate 'new-input')}
-    # A cold start must have accepted WM_CLOSE. Only a Windows startup
-    # task can be windowless from the outset.
     $accepted=$p.CloseMainWindow()
     Write-PTTrace "close-request=$accepted"
     if($WatchOwner -and !$accepted){return (Deny-PTCandidate 'close-refused')}
@@ -166,16 +158,13 @@ function Resolve-PTConflict($app,$current){
     Write-PTTrace "event=wait-for-exit graceMs=$grace"
     if($p.WaitForExit($grace)){
       Write-PTTrace 'exit=normal'
-      return ((Test-PTSwitch) -and (Test-PTNoActivity -1 ([IntPtr]::Zero) $created))
+      return (Test-PTSwitch)
     }
     Write-PTTrace 'event=grace-expired'
-    if(!(Test-PTCandidate $app $p $created $trayBorn $true)){return $false}
-    if($WatchOwner){
-      $activity=Get-PTSessionActivity $created
-      Write-PTTrace "event=timeout-session-check writes=$activity"
-      if($activity -ne 'quiet'){return (Deny-PTCandidate 'session-activity-or-unknown')}
-      if(!(Test-PTSwitch) -or !(Test-PTNoActivity $p.Id ([IntPtr]::Zero) $created)){return $false}
-    }
+    if(!(Confirm-PTIdleCandidate $app $p $created $trayBorn $true)){return $false}
+    # Never force a visible client. A window can have returned during the scan.
+    $reason=Get-PTWindowBlock $p.Id ([IntPtr]::Zero)
+    if($reason){return (Deny-PTCandidate $reason)}
     $p.Kill()
     $exited=$p.WaitForExit(5000)
     Write-PTTrace "exit=timeout ended=$exited"

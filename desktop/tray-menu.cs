@@ -111,7 +111,7 @@ namespace PanelUI {
             badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
             Add(header,badge,10);
             Add(header,Text("PowerTools",15,600,fg),46);
-            Add(header,Text("v0.10.4",12,400,sub),11,true);items.Children.Add(header);
+            Add(header,Text("v0.10.5",12,400,sub),11,true);items.Children.Add(header);
             card.Background=tint;card.CornerRadius=new CornerRadius(13);
             card.Margin=new Thickness(4,0,4,6);card.Padding=new Thickness(14,12,14,12);
             var content=new StackPanel();var headline=new Grid{Height=21};
@@ -127,13 +127,13 @@ namespace PanelUI {
             auto=Row("lightning","自动连接已有窗口","auto",out unused,automatic);
             newWindows=Toggle();
             watchNew=Row("plug","冷启动自动接管","watchNew",out unused,newWindows);
-            watchNew.ToolTip="完全退出后，从原图标打开即可。普通窗口会重开一次。7.5 秒后仍未退出、无新输入且已隐藏时，可能强制结束该进程。";
+            watchNew.ToolTip="从原图标打开。会话连续 20 秒未写入时尝试接管。关窗 7.5 秒后仍驻留、窗口已隐藏且会话空闲时，可能强制结束一次。";
             atLogin=Toggle();
             login=Row("desktop","登录时启动 ChatGPT","login",out unused,atLogin);
             login.ToolTip="登录 Windows 时启动一次商店版。完全退出后不会自行重开。暂停自动连接时不启动。";
             takeover=Toggle();
             conflict=Row("shield-check","登录冲突时允许强退","conflict",out unused,takeover);
-            conflict.ToolTip="仅登录时处理刚启动的普通实例。等待 15 秒后，仍无新输入且窗口不可见时才结束一次。未保存的内容可能丢失。";
+            conflict.ToolTip="仅处理登录时启动的普通实例。关窗 15 秒后仍驻留、窗口已隐藏且会话空闲时才结束一次。未保存的内容可能丢失。";
             arm=Row("arrow-clockwise","下次退出后重开一次","arm",out unused);
             Rule();
             Row("folder-open","打开安装目录","folder",out unused);
@@ -154,7 +154,8 @@ namespace PanelUI {
             else if(!enabled){title="已暂停自动连接";detail="当前窗口不受影响。";}
             else if(state=="输入框已连接"){detail="展开 Codex 左侧导航，查看 PowerTools 入口。";}
             else if(state=="正在处理登录启动冲突"){detail="正在等待普通实例退出。关闭下方的强退开关可取消兜底。";}
-            else if(state=="正在切换新开的窗口"){detail="窗口可能短暂消失。出现新输入会停止接管。";}
+            else if(state=="等待 Codex 会话空闲"){detail="连续 20 秒没有会话写入后自动重试。";}
+            else if(state=="正在切换新开的窗口"){detail="窗口可能短暂消失。会话有写入时会暂停接管。";}
             else if(busy){detail="正在连接本机客户端，请稍候。";}
             else if(hasApp){detail="可选择下方操作，再按 Ctrl+Q 手动退出。";}
             else{title="等待启动";detail=cold?"点击原来的 ChatGPT 图标即可。新窗口可能重开一次。":launchAtLogin?"下次登录 Windows 时启动一次。也可在这里手动打开。":"从这里启动已安装的商店版并加载侧栏。";}

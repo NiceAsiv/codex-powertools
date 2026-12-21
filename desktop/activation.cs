@@ -29,32 +29,16 @@ public static class StoreLaunch {
     }
 }
 
-// Only the age of the last input is needed. No keyboard or mouse hooks.
+// Activity is scoped to Codex session files. Window checks are process-local.
 public static class LoginCheck {
-    [StructLayout(LayoutKind.Sequential)]
-    struct InputInfo { public uint size, tick; }
-    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo input);
     [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
     delegate bool Callback(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb, IntPtr data);
 
-    public static bool Foreground(int id) {
-        uint owner;
-        return GetWindowThreadProcessId(GetForegroundWindow(),out owner)!=0 && owner==id;
-    }
-    public static uint InputStamp() {
-        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        return GetLastInputInfo(ref sample)?sample.tick:0;
-    }
-    public static uint IdleMs(uint stamp) {
-        return unchecked((uint)Environment.TickCount-stamp);
-    }
-    // Similar to Codex++ user_seems_active, but only for a fresh candidate
-    // whose original input sample changed during preflight. Never open a log.
+    // Only inspect modification times. The caller supplies a rolling cutoff.
     public static string CheckSessionWrites(string root,long fromTicks) {
         try {
             if(!System.IO.Directory.Exists(root))return "unavailable";
@@ -82,26 +66,16 @@ public static class LoginCheck {
             return owner!=id || !IsWindowVisible(w) || (w==allowed && IsWindowEnabled(w));
         },IntPtr.Zero);
     }
-    public static string BlockReason(int id, IntPtr allowed, uint tick) {
-        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        if(tick==0 || !GetLastInputInfo(ref sample))return "input-unavailable";
-        if(sample.tick!=tick)return "new-input";
+    public static string BlockReason(int id, IntPtr allowed) {
         if(!NoExtraWindows(id,allowed))return allowed==IntPtr.Zero?"still-visible":"extra-window";
-        if(!GetLastInputInfo(ref sample) || sample.tick!=tick)return "new-input";
         return "";
     }
-    public static bool Untouched(int id, IntPtr allowed, long born) {
+    public static bool AtLogin(long born) {
         uint shellId;
         if (GetWindowThreadProcessId(GetShellWindow(),out shellId)==0) return false;
         using(var shell=System.Diagnostics.Process.GetProcessById((int)shellId)){
             var since=(born-shell.StartTime.ToUniversalTime().Ticks)/TimeSpan.TicksPerMillisecond;
-            if(shell.ProcessName!="explorer" || since < 0 || since > 90000) return false;
+            return shell.ProcessName=="explorer" && since>=0 && since<=90000;
         }
-        if (!NoExtraWindows(id,allowed))return false;
-        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        if (!GetLastInputInfo(ref sample))return false;
-        long age=(DateTime.UtcNow.Ticks-born)/TimeSpan.TicksPerMillisecond;
-        uint idle=unchecked((uint)Environment.TickCount-sample.tick);
-        return age>=0 && idle<0x80000000 && idle>age+100;
     }
 }

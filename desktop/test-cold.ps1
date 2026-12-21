@@ -1,7 +1,7 @@
 # Windows integration test. The only client is our temporary, empty WinForms
-# window. Test the real tray arguments, -File binding, input guard and WM_CLOSE.
+# window. Test real tray arguments, -File binding, rolling session guard and WM_CLOSE.
 # Store activation and the renderer are replaced with in-memory test doubles.
-param([switch]$StayResident)
+param([switch]$StayResident,[switch]$Busy,[switch]$WriteOnClose)
 $ErrorActionPreference='Stop'
 $dist=Join-Path $PSScriptRoot 'dist'
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('pt-window-'+[guid]::NewGuid().ToString('N'))
@@ -32,10 +32,12 @@ class SampleWindow : Form {
             var w=new SampleWindow {Opacity=0,StartPosition=FormStartPosition.Manual,
                 Location=new Point(-5000,-5000),Size=new Size(2,2)};
             var timer=new System.Windows.Forms.Timer{Interval=250};
-            var end=DateTime.UtcNow.AddSeconds(25);
+            var end=DateTime.UtcNow.AddSeconds(100);
             timer.Tick+=delegate{if(DateTime.UtcNow>end || File.Exists(cwd+"stop"))w.Close();};
             timer.Start();
             Application.Run(w);
+            if(File.Exists(cwd+"write-on-close"))
+                File.AppendAllText(cwd+@"sessions\on-close.jsonl","{}\n");
             // Reproduce a client which keeps running in the notification area
             // after a normal window close. Bound the lifetime even on failure.
             while(File.Exists(cwd+"resident") && !File.Exists(cwd+"stop") && DateTime.UtcNow<end)
@@ -51,9 +53,15 @@ class SampleWindow : Form {
                 p.Refresh();
                 if(p.MainWindowHandle!=IntPtr.Zero) {
                     var born=p.StartTime.ToUniversalTime();
-                    uint input=ColdStart.Capture();
-                    File.WriteAllText(cwd+"probe",ColdStart.Flags(p.Id,born,after,DateTime.UtcNow,true,true,self.Id,input));
-                    while(!File.Exists(cwd+"stop") && DateTime.UtcNow<after.AddSeconds(28)) Thread.Sleep(50);
+                    File.WriteAllText(cwd+"probe",ColdStart.Flags(p.Id,born,after,DateTime.UtcNow,true,true,self.Id));
+                    bool wroteAgain=false;
+                    while(!File.Exists(cwd+"stop") && DateTime.UtcNow<after.AddSeconds(100)){
+                        if(!wroteAgain && DateTime.UtcNow>born.AddSeconds(19) && File.Exists(cwd+"busy")){
+                            File.AppendAllText(cwd+@"sessions\old\test.jsonl","{}\n");
+                            wroteAgain=true;
+                        }
+                        Thread.Sleep(50);
+                    }
                     break;
                 }
                 Thread.Sleep(80);
@@ -69,11 +77,13 @@ class SampleWindow : Form {
   foreach($file in 'start.ps1','native-common.ps1','activation.cs'){Copy-Item -LiteralPath "$dist\$file" -Destination $dir}
   foreach($flag in 'new-window.enabled','launcher.enabled'){Set-Content -LiteralPath "$dir\$flag" -Value 1}
   $wrapper=@'
-param([int]$ResumeOwner,[long]$Born,[string]$Probe,[int]$WatchOwner,[uint32]$InputTick)
+param([int]$ResumeOwner,[long]$Born,[string]$Probe,[int]$WatchOwner)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\start.ps1" @PSBoundParameters
 $env:CODEX_HOME=$PSScriptRoot
-$null=New-Item -ItemType Directory -Path "$PSScriptRoot\sessions"
+$null=New-Item -ItemType Directory -Path "$PSScriptRoot\sessions\old" -Force
+if(Test-Path "$PSScriptRoot\busy"){Set-Content "$PSScriptRoot\sessions\old\test.jsonl" '{}'}
+Set-Content "$PSScriptRoot\sessions\ignored.txt" 'test'
 $script:fixture=[pscustomobject]@{Exe="$PSScriptRoot\WindowFixture.exe";AppId='test.invalid';Version='fixture'}
 $window=Get-Process -Id $ResumeOwner
 if($window.Path -ne $fixture.Exe -or $window.StartTime.ToUniversalTime().Ticks -ne $Born){throw 'Unexpected window'}
@@ -97,23 +107,35 @@ if(!(Test-Path -LiteralPath "$PSScriptRoot\attached.pid") -or
 '@
   Set-Content -LiteralPath "$dir\run.ps1" -Value $wrapper -Encoding UTF8
   if($StayResident){Set-Content -LiteralPath "$dir\resident" -Value 1}
+  if($Busy){Set-Content -LiteralPath "$dir\busy" -Value 1}
+  if($WriteOnClose){Set-Content -LiteralPath "$dir\write-on-close" -Value 1}
   $helper=Start-Process -FilePath $exe -WindowStyle Hidden -WorkingDirectory $dir -PassThru
   $deadline=[datetime]::Now.AddSeconds(17)
   while(!(Test-Path -LiteralPath "$dir\probe") -and !$helper.HasExited -and [datetime]::Now -lt $deadline){Start-Sleep -Milliseconds 80}
   $flags=Get-Content -LiteralPath "$dir\probe" -Raw
-  if($flags -notmatch '^-ResumeOwner \d+ -Born \d+ -Probe fresh -WatchOwner \d+ -InputTick \d+$'){throw 'Lost cold start flag'}
+  if($flags -notmatch '^-ResumeOwner \d+ -Born \d+ -Probe fresh -WatchOwner \d+$'){throw 'Lost cold start flag'}
   $params=$flags.Split(' ')
   & powershell.exe -NoProfile -NonInteractive -File "$dir\run.ps1" @params
   $rc=$LASTEXITCODE
   $trace=Get-Content "$dir\launch.log" -Raw
   if($trace -notmatch 'run=[0-9a-f]{12} src=launcher ms=\d+' -or
-     $trace -notmatch 'event=guard-armed' -or $trace -notmatch 'event=input-check' -or
-     $trace -match 'InputTick|user-data-dir|--remote|[A-Z]:\\|[a-z]+://'){throw 'Launch trace missing or includes private data'}
+     $trace -notmatch 'event=guard-armed' -or $trace -notmatch 'event=session-check' -or
+     $trace -match 'InputTick|input-check|user-data-dir|--remote|[A-Z]:\\|[a-z]+://|\.jsonl'){throw 'Launch trace missing or includes private data'}
+  foreach($phase in 'before-close','timeout'){
+    if(($phase -eq 'before-close' -and $Busy) -or ($phase -eq 'timeout' -and $WriteOnClose)){
+      $file=if($phase -eq 'before-close'){"$dir\sessions\old\test.jsonl"}else{"$dir\sessions\on-close.jsonl"}
+      $resume=[regex]::Match($trace,"(?m)^(\S+) .*event=resume phase=$phase ")
+      if(!$resume.Success){throw "No resume event: $trace"}
+      $age=([DateTimeOffset]::Parse($resume.Groups[1].Value).UtcDateTime-(Get-Item -LiteralPath $file).LastWriteTimeUtc).TotalSeconds
+      if($age -lt 20){throw 'Attempted takeover before 20 quiet seconds'}
+      "OK: $phase resumed $([math]::Round($age,2)) seconds after the final write"
+    }
+  }
   $expected=if($StayResident){'exit=timeout ended=True'}else{'exit=normal'}
   if($rc -or $trace -notmatch $expected -or $trace -notmatch 'attached=999991' -or
      ([regex]::Matches($trace,'close-request=True')).Count -ne 1 -or
      ([regex]::Matches($trace,'activated=999991')).Count -ne 1){throw "Window fixture failed: $trace"}
-  "OK: delayed window, C# flags, PowerShell -File, native input check, WM_CLOSE, $expected, one simulated Store reattach"
+  "OK: delayed window, C# flags, PowerShell -File, session checks, WM_CLOSE, $expected, one simulated Store reattach"
 } finally {
   Set-Content -LiteralPath "$dir\stop" -Value 1
   if($helper){$null=$helper.WaitForExit(6500)}

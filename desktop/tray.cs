@@ -9,25 +9,17 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-// Start the input guard when we first see a visible window, not at process
-// creation. The Store can spend several seconds starting before showing UI.
+// Admit only new, visible Store windows. The worker monitors session activity.
 static class ColdStart {
-    [StructLayout(LayoutKind.Sequential)]
-    struct InputInfo { public uint size, tick; }
-    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo info);
-    public static uint Capture() {
-        var info=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
-        return GetLastInputInfo(ref info)?info.tick:0;
-    }
     public static string Flags(int owner,DateTime born,DateTime after,DateTime now,
-        bool discovered,bool enabled,int tray,uint input) {
+        bool discovered,bool enabled,int tray) {
         var age=(now-born).TotalSeconds;
         string reason=!discovered?"resume":!enabled?"disabled":born<=after?"existing":
-            age<0||age>30?"age-limit":input==0?"input-unavailable":"fresh";
+            age<0||age>30?"age-limit":"fresh";
         string flags=String.Format(CultureInfo.InvariantCulture,
             "-ResumeOwner {0} -Born {1} -Probe {2}",owner,born.Ticks,reason);
         if(reason=="fresh")flags+=String.Format(CultureInfo.InvariantCulture,
-            " -WatchOwner {0} -InputTick {1}",tray,input);
+            " -WatchOwner {0}",tray);
         return flags;
     }
 }
@@ -150,7 +142,7 @@ sealed class PowerTools : ApplicationContext {
         name = File.ReadAllText(FileIn("app.name")).Trim();
         if (name != "ChatGPT" && name != "Codex") throw new InvalidDataException();
         paused=File.Exists(FileIn("paused"));
-        Trace("event=start version=0.10.4 paused="+paused+" watch="+WatchNew+" login="+LoginEnabled+" loginConflict="+ResolveLogin);
+        Trace("event=start version=0.10.5 paused="+paused+" watch="+WatchNew+" login="+LoginEnabled+" loginConflict="+ResolveLogin);
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
         icon.MouseUp+=delegate(object sender,MouseEventArgs e){
@@ -186,13 +178,12 @@ sealed class PowerTools : ApplicationContext {
         timer.Start();
     }
     void ResumeExisting(Process p,bool discovered=false) {
-        var input=discovered?ColdStart.Capture():0;
         var born=p.StartTime.ToUniversalTime();
         using(var self=Process.GetCurrentProcess()){
             var now=DateTime.UtcNow;
-            Launch(ColdStart.Flags(p.Id,born,watchAfter,now,discovered,WatchNew,self.Id,input),
+            Launch(ColdStart.Flags(p.Id,born,watchAfter,now,discovered,WatchNew,self.Id),
                 "pid="+p.Id+" ageMs="+(long)(now-born).TotalMilliseconds+" discovered="+discovered+
-                " afterMonitor="+(born>watchAfter)+" inputAvailable="+(input!=0));
+                " afterMonitor="+(born>watchAfter));
         }
         observed=p;
     }
@@ -250,6 +241,7 @@ sealed class PowerTools : ApplicationContext {
                 }
                 if (result == "connected" || result == "waiting-for-sidebar") Status("等待 Codex 侧栏");
                 if (result == "login-wait") Status("正在处理登录启动冲突");
+                if (result == "session-busy") Status("等待 Codex 会话空闲");
                 if (result == "cold-wait") Status("正在切换新开的窗口");
                 if (result == "composer-ready") Status("输入框已连接");
                 if (result == "sidebar-ready") Status("PowerTools 已加载");
@@ -314,12 +306,11 @@ sealed class PowerTools : ApplicationContext {
             var now=DateTime.UtcNow;
             var born=now.AddMilliseconds(-5624);
             var after=now.AddHours(-1);
-            if(!ColdStart.Flags(42,born,after,now,true,true,7,1000).EndsWith("-WatchOwner 7 -InputTick 1000") ||
-               !ColdStart.Flags(42,born,after,now,true,true,7,0).EndsWith("input-unavailable") ||
-               !ColdStart.Flags(42,born,now,now,true,true,7,1000).EndsWith("existing") ||
-               !ColdStart.Flags(42,born,after,now.AddSeconds(30),true,true,7,1000).EndsWith("age-limit") ||
-               !ColdStart.Flags(42,born,after,now,false,true,7,1000).EndsWith("resume") ||
-               !ColdStart.Flags(42,born,after,now,true,false,7,1000).EndsWith("disabled"))
+            if(!ColdStart.Flags(42,born,after,now,true,true,7).EndsWith("-WatchOwner 7") ||
+               !ColdStart.Flags(42,born,now,now,true,true,7).EndsWith("existing") ||
+               !ColdStart.Flags(42,born,after,now.AddSeconds(30),true,true,7).EndsWith("age-limit") ||
+               !ColdStart.Flags(42,born,after,now,false,true,7).EndsWith("resume") ||
+               !ColdStart.Flags(42,born,after,now,true,false,7).EndsWith("disabled"))
                 throw new InvalidOperationException("Unexpected cold start decision");
             foreach(bool dark in new bool[]{false,true}){
                 var commands=new System.Collections.Generic.List<string>();
