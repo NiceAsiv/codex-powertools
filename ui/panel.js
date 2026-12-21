@@ -37,7 +37,9 @@ entry.onclick=async()=>{
  if(under&&!floating)under.inert=true
  const shadow=host.attachShadow({mode:'open'})
 
- let {page=0,filter=null,prices={},data,preset='today'}=resume||{}
+ let {page=entry.dubias?6:0,filter=null,prices={},data,preset='today'}=resume||{}
+ entry.dubias=false
+ host.showDubias=()=>{page=6;filter=null;if(data)render()}
  let view
  host.snapshot=()=>({page,filter,prices,data,preset})
  const days=()=>Number(host.dataset.days)
@@ -69,7 +71,7 @@ entry.onclick=async()=>{
  if(data)render()
  if(resume){const ready=setInterval(()=>{if(shadow.querySelector('.pt-page')||!host.isConnected){globalThis.__ptRestoring=false;clearInterval(ready)}},150)}
  request(data?.days||Number(localStorage.ptDays)||1)
- }finally{entry.busy=false}
+ }finally{entry.busy=false;entry.dubias=false}
 }
 if(globalThis.__ptResume)entry.click()
 })()

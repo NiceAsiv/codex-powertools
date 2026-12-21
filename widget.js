@@ -51,6 +51,7 @@ if(!host){
  const buttons=[...root.querySelectorAll('button')],panel=root.querySelector('section')
  let muted=false
  let active=-1,pinned=false,timer
+ host.closePanel=close
  function close(){panel.hidePopover();active=-1;pinned=false;buttons.forEach(b=>b.className='')}
  function show(n){
  active=n;buttons.forEach((b,i)=>b.className=i===n?'on':'')
@@ -113,6 +114,28 @@ if(!n){
  const detailed=d.detail&&globalThis.__ptBreakdown
  el.innerHTML=`<div>上下文窗口<em>已压缩 ${d.compact} 次</em></div><div><b>已使用 ${pct(l.total_tokens/w*100)}</b>${k(l.total_tokens)} / ${k(w)}</div>`+
  (detailed?'<div id="context-details"></div>':group([['输入',l.input_tokens,blue],['输出',l.output_tokens,'#9b62ee'],['剩余空间',Math.max(0,w-l.total_tokens),'#29292e']],w))+'<hr>输入缓存'+group([['缓存复用上下文',l.cached_input_tokens,blue],['本次新增输入',l.input_tokens-l.cached_input_tokens,gold]],l.input_tokens||1)+'<hr><small>'+(detailed?'分类为本地估算 · '+(d.detail.scaled?'已按实际总量等比校准':'其他开销按请求差额拆分'):'按最近一次请求的输入和输出估算')+'</small>'
+ const fp=d.fingerprint
+ if(fp){
+ const box=document.createElement('main')
+ box.id='pt-fingerprint'
+ box.innerHTML='<hr><div>Dubias · 独立检测<button type="button" style="height:22px;padding:0 6px">模型检测 ›</button></div><div><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><strong></strong></div><small></small>'
+ const top=box.querySelector('b')
+ top.textContent=fp.candidate||fp.model
+ top.title=fp.candidate?'参考库最接近的候选 · 检测目标 '+fp.model:fp.model
+ box.querySelector('strong').textContent=Number.isFinite(fp.probability)?pct(fp.probability*100):''
+ const date=fp.start?new Date(fp.start).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):''
+ box.querySelector('small').textContent=fp.used!=null?
+ (fp.candidate?(fp.legacy?'同模型上次检测':'本会话配置'):'无法判断')+' · '+fp.used+'/3 样本 · '+date:
+ fp.status||'暂无本会话配置的独立检测结果'
+ box.title='独立临时请求的参考库排名，不能验证当前回复'
+ box.querySelector('button').onclick=()=>{
+ const page=document.getElementById('pt-page'),entry=document.getElementById('pt-entry')
+ host.closePanel()
+ if(page){const tab=page.closest('[role=tabpanel]');if(tab?.id)[...document.querySelectorAll('[role=tab]')].find(b=>b.getAttribute('aria-controls')===tab.id)?.click();page.showDubias?.()}
+ else if(entry){entry.dubias=true;entry.click()}
+ }
+ el.insertBefore(box,el.lastElementChild.previousElementSibling)
+ }
  if(detailed)el.breakdown=globalThis.__ptBreakdown(el,d,k)
  el.scrollTop=scroll
  return
