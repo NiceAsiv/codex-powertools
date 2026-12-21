@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { sessionLines } from './session-lines.mjs'
+import { billing,priceSetting,sessionLines } from './session-lines.mjs'
 
 const root=path.resolve(process.env.CODEX_HOME || path.join(os.homedir(),'.codex'),'sessions')
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -24,28 +24,29 @@ export function locate(id,day) {
 }
 // Opt-in footer. Resolve the context band per request, before accumulating
 // token counts. A long turn can consist entirely of short-context requests.
-function addRoundUsage(round,model,u,limit){
+function addRoundUsage(round,model,u,limit,p,setting){
   const valid=typeof model==='string'&&/^[\w.:-]{1,90}$/.test(model)
   const name=valid?model:'',long=u.input_tokens>limit
-  const parts=round.parts??=[]
-  let part=parts.find(p=>p.model===name&&p.long===long)
-  if(!part){
-    part={model:name,long,input:0,output:0,cached:0,written:0}
-    parts.push(part)
-  }
-  const written=u.cache_write_input_tokens??0
-  if(![u.input_tokens,u.output_tokens,u.cached_input_tokens,written].every(n=>Number.isSafeInteger(n)&&n>=0)||
-      u.input_tokens<u.cached_input_tokens+written){
+  const {tier,cached,written,w30=0,w12=0,invalidWrites}=billing(name,p,u,setting)
+  if(invalidWrites||![u.input_tokens,u.output_tokens,cached,written].every(n=>Number.isSafeInteger(n)&&n>=0)||
+      u.input_tokens<cached+written){
     round.incomplete=true
     return
   }
+  const parts=round.parts??=[]
+  let part=parts.find(x=>x.model===name&&x.long===long&&x.tier===tier)
+  if(!part){
+    part={model:name,long,tier,input:0,output:0,cached:0,written:0,w30:0,w12:0}
+    parts.push(part)
+  }
   part.input+=u.input_tokens;part.output+=u.output_tokens
-  part.cached+=u.cached_input_tokens;part.written+=written
+  part.cached+=cached;part.written+=written
+  part.w30+=w30;part.w12+=w12
 }
 export function stats(file,footerLimit=0){
   const seen=new Set(), running=new Set(), series=[]
   const rounds=[]
-  let round
+  let round,setting,turnModel
   let calls=0,errors=0,retries=0,steps=0,turns=0,compact=0,tools=0,elapsed=0,out=0,peak=null
   let quota,start=0,busy=0,priorTools=0,model,total,last,ttft,window=0,usage,legacyTotal=0,modern=false
   function toolTime(t){return tools+(busy?Math.max(0,t-busy):0)}
@@ -53,6 +54,16 @@ export function stats(file,footerLimit=0){
   for(const x of sessionLines(file)){
     let p=x.payload||{}
     const t=Date.parse(x.timestamp)
+    if(x.type==='event_msg'&&p.type==='thread_settings_applied'){
+      setting=priceSetting(p)
+      turnModel=setting?.model
+      continue
+    }
+    if(x.type==='turn_context'){
+      turnModel=p.model
+      if(p.service_tier!=null)setting=priceSetting(p)
+      continue
+    }
     if(x.type==='compacted'){compact++;continue}
     if(!Number.isFinite(t)) continue
     if(x.type==='response_item'){
@@ -96,10 +107,10 @@ export function stats(file,footerLimit=0){
     if(p.response_id)seen.add(p.response_id)
     model=p.model||model;total=p.thread_token_usage;last=usage=p.usage;steps++
     if(round){
-      if(footerLimit>0)addRoundUsage(round,p.model,last,footerLimit)
+      if(footerLimit>0)addRoundUsage(round,p.model||turnModel,last,footerLimit,p,setting)
       round.input+=last.input_tokens||0
       round.output+=last.output_tokens||0
-      round.cached+=last.cached_input_tokens||0
+      round.cached+=last.cached_input_tokens??last.input_tokens_details?.cached_tokens??0
       round.requests++
     }
     const ms=start?t-start-(toolTime(t)-priorTools):0

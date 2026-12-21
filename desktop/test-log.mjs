@@ -29,11 +29,19 @@ try{
       '| Model | Input | Output | Cached input |',
       ...[1,2,3,4].map(i=>'| gpt-unit-'+i+' | $2 | $8 | - |'),
       '### Fast pricing data','| Model | Input | Output | Cached input |','| gpt-test | $100 | $400 | $10 |',
+      '### Ultrafast pricing data','| Model | Input | Output | Cached input |','| gpt-unit-1 | $50 | $200 | $1 |',
+      '### Batch pricing data','#### Batch','| Model | Input | Output | Cached input |','| gpt-test | $0.5 | $2 | $0.05 |',
+      '#### Flex','| Model | Input | Output | Cached input |','| gpt-unit-2 | $0.5 | $2 | $0.05 |',
       'Standard','','### Grouped Pricing Table data','','| Category | Model | Input | Output | Cached input | 30m write | 12h write |',
-      '| Codex | gpt-example-codex | $2 | $8 | $0.2 | - | - |'
+      '| Codex | gpt-example-codex | $2 | $8 | $0.2 | - | - |',
+      'Fast','','### Grouped Pricing Table data','','| Category | Model | Input | Output | Cached input |',
+      '| Codex | gpt-example-codex | $4 | $16 | $0.4 |'
     ].join('\n')
     assert.throws(()=>parseRates(pricingDoc.replace('Standard pricing','Fast pricing')))
     assert.throws(()=>parseRates(pricingDoc.replace('$0.1','-9')))
+    assert.throws(()=>parseRates(pricingDoc.replace('#### Flex','#### Other')))
+    assert.throws(()=>parseRates(pricingDoc.replace('Ultrafast pricing','Other pricing')))
+    assert.throws(()=>parseRates(pricingDoc.replace('$400','$?')))
     const sampleRates=await fetchRates(async (url,options)=>{
       assert.equal(url,'https://developers.openai.com/api/docs/pricing.md')
       assert.equal(options.credentials,'omit')
@@ -41,14 +49,42 @@ try{
       return new Response(pricingDoc)
     })
     assert.equal(sampleRates.rates['gpt-example-codex'].short[0],2)
+    assert.equal(sampleRates.tiers.fast['gpt-example-codex'].short[0],4)
     const lib=fs.readFileSync(new URL('pricing.js',import.meta.url),'utf8').replace('/*RATES*/{}','sampleRates')
-    const estimate=runInNewContext(lib+'\ncharge',{sampleRates,prefs:{basis:'custom'},stored:()=>null,num:n=>Number.isFinite(n)&&n>=0})
+    const prefs={basis:'custom'}
+    const vm={sampleRates,prefs,stored:()=>null,num:n=>Number.isFinite(n)&&n>=0}
+    const estimate=runInNewContext(lib+'\ncharge',vm)
     const u={model:'gpt-test',input:272000,output:10,cached:100,written:20}
     assert.equal(estimate(u),(272000-120+40+10+60)/1e6)
     assert.equal(estimate({...u,input:272001}),((272001-120)*2+60+20+80)/1e6)
     assert.equal(estimate({...u,input:544000,output:20,cached:200,written:40},false),estimate(u)*2)
     assert.equal(estimate({...u,model:'codex-auto-review'}),null)
-    console.log('OK: standard-only pricing, cache accounting, long threshold, grouped models, malformed source')
+    assert.equal(estimate({...u,tier:'fast',written:0}),((272000-100)*100+4000+1000)/1e6)
+    assert.equal(estimate({...u,tier:'fast'}),null)
+    assert.equal(estimate({...u,tier:'ultrafast'}),null)
+    assert.equal(estimate({...u,tier:'batch',written:0}),((272000-100)*.5+20+5)/1e6)
+    assert.equal(estimate({...u,tier:'flex',written:0}),null)
+    assert.equal(estimate({...u,tier:'unknown'}),null)
+    assert.equal(estimate({...u,invalidWrites:true}),null)
+    assert.equal(estimate({...u,cached:271999}),null)
+    assert.equal(estimate({...u,w12:21}),null)
+    const mixed={...u,w30:8,w12:12}
+    const known=(272000-120+40+10+8*3+12*5)/1e6
+    assert.equal(estimate(mixed),known)
+    prefs.writeTTL='12h'
+    assert.equal(estimate(mixed),known)
+    assert.equal(estimate({...u}),(272000-120+40+10+100)/1e6)
+    prefs.writeTTL='skip'
+    assert.equal(estimate({...u}),null)
+    assert.equal(estimate(mixed),known)
+    prefs.writeTTL='30m'
+    const legacy=runInNewContext(lib+'\ncharge',{...vm,stored:k=>k==='codex-powertools.prices.v1'?{'gpt-test':[1,1,1,1]}:null})
+    assert.equal(legacy({...u}),272010/1e6)
+    assert.equal(legacy({...u,tier:'fast',written:0}),estimate({...u,tier:'fast',written:0}))
+    assert.equal(legacy(mixed),null)
+    const real=JSON.parse(fs.readFileSync(new URL('assets/openai-prices.json',import.meta.url),'utf8'))
+    assert.ok(runInNewContext(lib+'\nvalidRates(sampleRates)',{...vm,sampleRates:real}))
+    console.log('OK: five service tiers, mixed lifetimes, custom rates, threshold, grouped models, malformed source')
     const dir=path.join(home,'sessions',day)
     fs.mkdirSync(dir,{recursive:true})
     const file=path.join(dir,'rollout-test-'+id+'.jsonl')
@@ -69,7 +105,7 @@ try{
     assert.equal(r.rounds[0].requests,2)
     assert.equal(r.rounds[0].duration,11000)
     assert.equal(r.rounds[0].parts,undefined)
-    assert.deepEqual(stats(file,1000).rounds[0].parts,[{model:'mock',long:false,input:1600,cached:800,written:0,output:400}])
+    assert.deepEqual(stats(file,1000).rounds[0].parts,[{model:'mock',tier:'standard',long:false,input:1600,cached:800,written:0,w30:0,w12:0,output:400}])
     assert.equal(stats(file,799).rounds[0].parts[0].long,true)
     const c=await call('context')
     assert.equal(c.total,1000)
@@ -178,6 +214,29 @@ try{
     const alerts=scan(root,id,readIndex(index)).rows.filter(r=>r.alert)
     assert.deepEqual(alerts.map(r=>r.alert),['命中骤降','连续未命中','缓存清空'])
     assert.equal(alerts.at(-1).previousHit,80)
+    write(800,'event_msg',{type:'task_started',turn_id:id,model_context_window:1000000})
+    write(801,'event_msg',{type:'thread_settings_applied',thread_settings:{model:'gpt-test',service_tier:'priority'}})
+    scan(root,id,restored)
+    writeIndex(index,restored)
+    const rawRequest={input_tokens:12000,output_tokens:50,input_tokens_details:{
+      cached_tokens:4000,cache_write_tokens:7000,cache_write_tokens_details:{ttl_30m_tokens:3000,ttl_12h_tokens:4000}}}
+    write(802,'token_usage_record',{model:'gpt-test',usage:{...usage,cache_write_input_tokens:0}})
+    write(803,'token_usage_record',{model:'gpt-test',service_tier:'default',usage:rawRequest})
+    write(804,'token_usage_record',{model:'gpt-test',service_tier:'default',usage:{...usage,cache_write_input_tokens:10}})
+    write(805,'event_msg',{type:'task_complete'})
+    write(806,'token_usage_record',{model:'gpt-review',usage})
+    write(807,'token_usage_record',{model:'gpt-test',service_tier:'ultrafast',usage})
+    write(808,'token_usage_record',{model:'gpt-test',service_tier:'flex',usage:{...rawRequest,cache_write_input_tokens:4}})
+    const tail=scan(root,id,readIndex(index)).rows.slice(0,6).reverse()
+    assert.deepEqual(tail.map(r=>[r.tier,r.tierSource]),[['fast','session'],['standard','request'],['standard','request'],['standard','assumed'],['ultrafast','request'],['flex','request']])
+    assert.equal(tail[5].invalidWrites,true)
+    assert.deepEqual([tail[1].cached,tail[1].w30,tail[1].w12],[4000,3000,4000])
+    const parts=stats(file,272000).rounds.at(-1).parts
+    assert.deepEqual(parts.map(p=>p.tier),['fast','standard'])
+    assert.equal(estimate(tail[1]),(1000+200+400+9000+20000)/1e6)
+    const subtotal=parts.reduce((s,p)=>s+estimate(p,p.long),0)
+    assert.ok(subtotal>0&&Math.abs(subtotal-tail.slice(0,3).reduce((s,r)=>s+estimate(r),0))<1e-12)
+    console.log('OK: response overrides session, split writes, restored tier, review isolation, round subtotal')
     console.log('OK: cache alerts, persisted baseline, model isolation, compaction, shrink and long gap')
     console.log('OK: restart cache, unchanged zero bytes, append delta, truncation, delete, bad cache, no private strings')
     console.log('OK: history worker, dual IDs, partial lines, CLI, legacy snapshots, quotas, privacy, truncation')

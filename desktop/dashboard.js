@@ -212,7 +212,7 @@ const tabs={overview:tx('概览'),events:tx('请求事件'),errors:tx('错误事
       const label=r.kind==='retry'?tx('重试'):r.kind?tx('错误'):r.alert?`<span class="cache-alert" title="${tx('同一会话、同一模型，3 分钟内命中率从')} ${pct(r.previousHit)} ${tx('降至')} ${pct(ratio(r.cached,r.input))}${tx('。仅作提示。')}">${esc(tx(r.alert))}</span>`:tx('已记录')
       const speed=r.ms&&r.output?dec(r.output*1000/r.ms)+' tok/s':'—'
       const rest=errors?`<td>${esc(tx(r.reason))}</td><td>${button(tx('复制错误摘要'),'copy','copy="error"')}</td>`:
-        `<td class="${r.kind?'bad':'good'}">${label}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(r.cached)}</td><td>${pct(ratio(r.cached,r.input))}</td><td>${amount(r.output)}</td><td>${money(r.cost)}</td>`
+        `<td class="${r.kind?'bad':'good'}">${label}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(r.cached)}</td><td>${pct(ratio(r.cached,r.input))}</td><td>${amount(r.output)}</td><td>${costCell(r)}</td>`
       return `<tr>${first}${rest}</tr>`
     }).join(''),'events')+`<div class="line pager"><small>${tx('共')} ${exact(n)} ${tx('条 ·',n)} ${errors?tx('已隐藏原始错误文本'):tx('首字耗时仅在每轮第一条记录显示')}</small><div class="actions"><button class="icon" data-page="-1" aria-label="${tx('上一页')}" ${pageNo?'':'disabled'}>${ico('caret-left')}</button>${pageNo+1} / ${pages}<button class="icon" data-page="1" aria-label="${tx('下一页')}" ${pageNo+1>=pages?'disabled':''}>${ico('caret-right')}</button></div></div>`
   }

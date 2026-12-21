@@ -95,7 +95,20 @@ async function inspect(panel,layout,history,prices,updates){
           for(let n=0;n<165&&dashboard()===page&&pt.probe().price;n++)await new Promise(ok=>setTimeout(ok,100))
           if(dashboard()!==page)return result
           result.fetched=!pt.probe().price&&!!page.querySelector('.sync-info:not(.bad)')
-          result.hasPrices=!!page.querySelector('.official a')
+          result.speedOptions=page.querySelectorAll('[data-tier]').length
+          const selected=page.querySelector('[data-tier][aria-pressed=true]')?.dataset.tier
+          const mode=page.querySelector('[data-processing][aria-pressed=true]')?.dataset.processing
+          result.catalogs=[]
+          for(const v of ['standard','fast','ultrafast','batch','flex']){
+            const key=v==='flex'?'processing':'tier'
+            page.querySelector('[data-'+key+'='+v+']')?.click()
+            if(page.querySelector('[data-'+key+'='+v+'][aria-pressed=true]')&&
+              page.querySelector('.official a')&&page.querySelector('.official th[colspan="3"]')&&
+              page.querySelectorAll('.official tr:has(a) td[data-unit]').length>=5)result.catalogs.push(v)
+          }
+          if(selected)page.querySelector('[data-tier='+selected+']')?.click()
+          if(mode)page.querySelector('[data-processing='+mode+']')?.click()
+          result.hasPrices=result.speedOptions===4&&result.catalogs.length===5
         }
       }
       page?.querySelector('[data-tab="settings"]')?.click()
@@ -120,7 +133,7 @@ async function inspect(panel,layout,history,prices,updates){
           result.detectionReply=!!pt.probe().detect?.seen
           result.targetReady=page.querySelector('[data-detect=start]')?.disabled===false
         }
-        result.statsSettings=['review','agent','cli','mask','currency','basis','overviewQuota','iconsOnly'].every(k=>!!page.querySelector('[data-pref='+k+']'))
+        result.statsSettings=['review','agent','cli','mask','currency','basis','writeTTL','overviewQuota','iconsOnly'].every(k=>!!page.querySelector('[data-pref='+k+']'))
       }
     }finally{if(opened&&dashboard()===opened)opened.querySelector('[data-close]')?.click();result.closed=!dashboard()}
   }

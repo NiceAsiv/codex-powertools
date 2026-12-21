@@ -28,6 +28,7 @@
     mask:['stats',false,tx('隐藏项目名称'),tx('用编号代替统计面板、搜索和错误摘要里的项目名与会话标识。')],
     unit:['stats','short',tx('Token 计数单位'),tx('用于用量概览和事件列表。'),{short:'K / M / B',zh:tx('万 / 亿'),exact:tx('完整数字')}],
     basis:['stats','custom',tx('费用估算口径'),tx('切换后重新估算历史费用，保留已保存的自定义单价。'),{custom:tx('自定义优先'),official:tx('仅 OpenAI 官方价')}],
+    writeTTL:['stats','30m',tx('缓存写入时长'),tx('仅用于有写入量但未记录时长的请求。已知的 30 分钟和 12 小时写入量始终分别计价。'),{'30m':tx('30 分钟'),'12h':tx('12 小时'),skip:tx('跳过该请求')}],
     currency:['stats','USD',tx('费用显示币种'),tx('仅换算面板显示金额，自定义单价始终以美元填写。'),{USD:'USD ($)',CNY:'CNY (¥)'}],
     fx:['stats',0,tx('美元兑人民币汇率'),tx('输入 1 美元折合的人民币金额。留空时仍显示美元。'),'rate'],
     context:['stats',true,tx('上下文圆环'),tx('显示当前对话占用的窗口比例。')],
@@ -35,8 +36,11 @@
     style:['stats','normal',tx('底栏指标样式'),tx('设置圆环、速度和额度指示器的配色。'),{normal:tx('语义彩色'),gray:tx('静谧灰')}],
     iconsOnly:['stats',false,tx('仅显示图标'),tx('隐藏输入框底栏的数字，悬停或点击图标查看明细。')],
     quota:['stats','off',tx('输入框额度指示器'),tx('显示剩余比例。未上报或已过期的窗口自动隐藏。'),{off:tx('关闭'),auto:tx('自动'),hour:tx('5 小时'),week:tx('周限额'),both:tx('双环')}],
-    warn:['stats',true,tx('上下文提醒'),tx('占用达到阈值时圆环变为琥珀色。')],
+    warn:['stats',true,tx('上下文提醒'),tx('圆环和百分比随占用率由绿渐变为琥珀色，接近满窗时变红。')],
     threshold:['stats',80,tx('提醒阈值'),tx('仅改变颜色，不触发压缩。'),[50,100]],
+    popoverCharts:['stats',true,tx('浮窗图表'),tx('显示上下文占用条、缓存条和速度曲线。关闭后保留数值明细。')],
+    dubiasShortcut:['stats',false,tx('Dubias 快捷入口'),tx('在上下文浮窗中显示模型指纹检测入口。')],
+    popoverTools:['stats',false,tx('浮窗底部工具栏'),tx('在上下文和速度浮窗中显示目录、会话 ID、续聊和概览。可在「对话工具」中调整。')],
     duration:['stats',false,tx('每轮用时'),tx('在已完成的回复下方显示耗时。')],
     footer:['stats',false,tx('每轮底栏统计'),tx('显示模型、请求数、Token 和缓存命中率。整轮可定价时显示估算费用。')],
     outline:['chat',true,tx('对话目录'),tx('从圆环或速度卡片打开提问和已加载的回答标题。')],
@@ -61,12 +65,14 @@
     try{return JSON.parse(localStorage.getItem(k)||'{}')}catch{return {}}
   }
   let prefs=parseOptions(stored(key)),extraStyle,quick,datesOn=false
-  let appliedBasis=prefs.basis
+  let appliedBasis=prefs.basis,appliedTTL=prefs.writeTTL
   const views=new Set()
   function savePrefs(){
     queueMicrotask(changeLanguage)
-    if(appliedBasis!==prefs.basis){
+    if(appliedBasis!==prefs.basis||appliedTTL!==prefs.writeTTL){
       appliedBasis=prefs.basis
+      appliedTTL=prefs.writeTTL
+      roundCache=null
       for(const row of report?.rows||[])row.cost=charge(row)
     }
     try{localStorage.setItem(key,JSON.stringify(prefs))}catch{notice(tx('此窗口未允许本地保存'))}
@@ -178,7 +184,7 @@
     if(!prefs.enabled)return `<small>${tx('增强已暂停')}</small>`
     if(group==='general')return `<span class="sample" style="background:${prefs.bubble?`color-mix(in srgb,${prefs.tint} ${prefs.blend}%,transparent)`:'var(--rail)'};border-color:${prefs.bubble?prefs.tint+'55':'transparent'}">${tx('帮我检查一下这段代码')}</span>`
     const symbols=prefs.iconsOnly
-    const color=prefs.warn&&82>=prefs.threshold?'var(--warn)':'var(--sub)'
+    const color=contextColor(82)||'var(--sub)'
     return `<span class="demo-bar">${prefs.context?`<span style="color:${color}">${Ring({percent:82}).outerHTML}${symbols?'':'82.0%'}</span>`:''}
       ${prefs.speed?`<span style="color:${prefs.style==='gray'?'var(--sub)':'var(--health)'}">${ico('gauge')}${symbols?'':'146.3 tok/s'}</span>`:''}
       ${prefs.quota!=='off'?`<span style="color:${prefs.style==='gray'?'var(--sub)':'var(--blue)'}">${Ring({percent:62}).outerHTML}${symbols?'':'62%'}</span>`:''}
@@ -201,7 +207,7 @@
       const section=id=>{
         if(id==='fx'&&prefs.currency!=='CNY'&&!filter)return ''
         if(filter||g!=='stats')return setting(id)
-        const label={cli:tx('合并统计其他来源用量'),range:tx('概览与费用'),context:tx('输入框与对话')}[id]
+        const label={cli:tx('合并统计其他来源用量'),range:tx('概览与费用'),context:tx('输入框与对话'),popoverCharts:tx('指标浮窗'),duration:tx('回复统计')}[id]
         const count=id==='cli'?`<small class="tag" data-source-count>${enabledCount()} / ${extraSources.length}</small>`:''
         return (label?`<div class="line option group-title"><b>${label}</b>${count}</div>`:'')+setting(id)
       }

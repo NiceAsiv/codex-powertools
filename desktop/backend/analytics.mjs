@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto'
 import {parentPort,Worker,workerData} from 'node:worker_threads'
 import {gzipSync,gunzipSync} from 'node:zlib'
 import {isDeepStrictEqual} from 'node:util'
-import {completeLines,quota} from './session-lines.mjs'
+import {billing,completeLines,priceSetting,quota} from './session-lines.mjs'
 
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
 const cleanModel=s=>typeof s==='string'&&/^[\w.:-]{1,90}$/.test(s)?s:'未知模型'
@@ -70,6 +70,7 @@ function project(c,x){
   }
   if(x.type==='turn_context'){
     if(p.model)c.model=cleanModel(p.model)
+    if(p.service_tier!=null)c.setting=priceSetting(p)
     if(!c.project&&typeof p.cwd==='string')c.project=shortName(p.cwd)
     return
   }
@@ -86,6 +87,11 @@ function project(c,x){
   }
   let u,id
   if(x.type==='event_msg'){
+    if(p.type==='thread_settings_applied'){
+      c.setting=priceSetting(p.thread_settings)
+      if(c.setting)c.model=c.setting.model
+      return
+    }
     const q=quota(p.rate_limits,t)
     if(q)c.quota=q
     if(p.type==='task_started'){
@@ -115,9 +121,9 @@ function project(c,x){
   const input=count(u.input_tokens),output=count(u.output_tokens)
   if(input===null||output===null||input+output===0)return
   if(id)c.seen.add(id)
-  const cached=count(u.cached_input_tokens),written=count(u.cache_write_input_tokens)
+  const pricing=billing(c.model,p.type==='token_count'?{service_tier:p.service_tier??p.info?.service_tier}:p,u,c.setting)
   const elapsed=c.start?t-c.start-c.pause-(c.tools.size?t-c.busy:0):0
-  const row={t,model:c.model,input,output,cached,written,total:count(u.total_tokens)??input+output,
+  const row={t,model:c.model,input,output,...pricing,total:count(u.total_tokens)??input+output,
     ms:elapsed>=100&&elapsed<3600000?elapsed:null}
   checkCache(c,row)
   if(!c.first)c.first=row
@@ -145,7 +151,7 @@ export function scan(dir,selected,cache=new Map()){
       const key=hash(path.relative(dir,file))
       let c=cache.get(key)
       if(!c||c.birth!==st.birthtimeMs||c.ino!==st.ino||st.size<c.size||st.size===c.size&&st.mtimeMs!==c.mtime){
-        c={offset:0,birth:st.birthtimeMs,source:'desktop',model:'未知模型',rows:[],prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
+        c={pricing:2,offset:0,birth:st.birthtimeMs,source:'desktop',model:'未知模型',rows:[],prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
       }else if(!c.source){
         c.source=migrateSource(file,c)
         delete c.cli
@@ -157,7 +163,7 @@ export function scan(dir,selected,cache=new Map()){
       }
       if(c.size!==st.size)for(const line of completeLines(file,c,st.size)){
         const head=line.subarray(0,360).toString()
-        if(!/token_usage_record|session_meta|turn_context|task_started|task_complete|turn_aborted|token_count|rate_limits|error|retry|call|compacted/.test(head))continue
+        if(!/token_usage_record|session_meta|turn_context|thread_settings_applied|task_started|task_complete|turn_aborted|token_count|rate_limits|error|retry|call|compacted/.test(head))continue
         if(line.length>131072){
           if(/"type"\s*:\s*"(?:context_)?compacted"/.test(head))c.prior.clear()
           const type=head.match(/"payload":\{"type":"([^"]+call_output)"/)?.[1]
@@ -203,7 +209,8 @@ export function readIndex(file){
     if(json.slice(0,16)!==hash(json.slice(16)))return cache
     for(const [key,c] of JSON.parse(json.slice(16))){
       if(!Array.isArray(c.rows)||!Number.isSafeInteger(c.offset)||c.offset<0||c.offset>c.size)throw Error()
-      if(!Array.isArray(c.prior))continue
+      // Rebuild pre-tier projections once. Further scans still read only appended bytes.
+      if(c.pricing!==2||!Array.isArray(c.prior))continue
       c.prior=new Map(c.prior)
       c.tools=new Set(c.tools)
       c.seen=new Set(c.rows.map(v=>v.id).filter(Boolean))

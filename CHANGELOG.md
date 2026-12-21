@@ -2,11 +2,27 @@
 
 ## v0.10.9
 
-**Windows 桌面版** · 模型指纹检测、中英文界面与托盘菜单。
+[简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.9/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.9/README.en.md)
 
-- 在「设置 → 统计与增强」或上下文明细中打开 Dubias。确认模型设置后点击「开始检测」，依次发起三次临时请求，消耗当前账号额度。参考库在本机评分，排名仅用于比较新请求的响应特征。
-- 默认跟随 Codex 语言，可在「设置 → 常规与外观」选择简体中文或 English。托盘与面板共用语言偏好。
-- 托盘保留窗口操作、自动连接、启动选项和退出。原图标接管、登录启动和冲突处理分别保留原值。
+### Windows 桌面版
+
+- **输入框**　上下文圆环和百分比随占用率渐变，默认 60% 以内为绿色，80% 为琥珀色，95% 起为红色。悬停或固定浮窗时，速度图标与数字保持同色。
+- **指标浮窗**　生成期间保留上一份完整分类，保持浮窗高度、展开项和滚动位置。在「设置 → 统计与增强」可独立控制图表、Dubias 快捷入口和底部工具栏，默认只显示图表。
+- **价格**　支持按服务档位和上下文长度查价。逐笔估算将缓存读取、30 分钟写入和 12 小时写入分开计算。查价时切换档位不会改变历史估算。
+- **模型检测**　在「设置 → 统计与增强 → Dubias」按需运行。每次会提交三次临时请求，消耗账号额度。候选排名仅反映新样本与参考库的相似度。
+- **语言与托盘**　默认跟随 Codex，支持简体中文和英文。托盘保留自动连接总开关，重连和登录偏好移至「启动选项」。
+
+**安装与升级**　下载 Windows ZIP 和同名 `.sha256` 文件，核对 SHA-256 后完整解压。在解压目录运行 `powershell.exe -NoProfile -File .\install.ps1 -EnableTray`。从 v0.10.7 或更早版本升级需手动安装一次。后续可在「设置 → 系统与维护」检查更新。
+
+### Windows desktop
+
+- **Composer** — The context ring shifts from green through amber to red. The default thresholds are 60%, 80%, and 95%. The speed icon and value retain their color when you hover or pin the panel.
+- **Popovers** — Live updates keep the last complete breakdown, expanded categories, and scroll position. Charts, the Dubias shortcut, and the toolbar have separate switches.
+- **Pricing** — Compare rates by service tier and context length. Estimates account for cache reads and separate 30-minute and 12-hour writes.
+- **Dubias** — Each optional test sends three temporary requests that count toward your quota. Rankings describe the new samples only.
+- **Language and tray** — PowerTools follows the Codex locale or uses your choice of Simplified Chinese or English. The tray groups launch preferences under **Startup options**.
+
+**Installation** — Download the Windows ZIP and matching `.sha256` file. Verify the hash, extract the archive, and run `powershell.exe -NoProfile -File .\install.ps1 -EnableTray` in the extracted folder. Users on v0.10.7 or earlier need one manual upgrade. For later releases, use **Settings → System → Check for updates**.
 
 ## v0.10.8
 

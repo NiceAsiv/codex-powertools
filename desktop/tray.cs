@@ -643,12 +643,14 @@ sealed class PowerTools : ApplicationContext {
                     preview.Refresh(dark ? "PowerTools 已加载" : "等待 Codex 退出", !dark, true, dark, dark, true, dark, dark, dark);
                     preview.Snapshot(Path.Combine(Environment.CurrentDirectory, dark ? "tray-dark.png" : "tray-light.png"));
                     preview.CheckMenu();
+                    preview.CheckStartupOptions(Path.Combine(Environment.CurrentDirectory,dark?"startup-dark.png":"startup-light.png"));
                     var english = new PanelUI.Flyout(delegate(string action) {},dark,true);
                     english.Refresh("PowerTools 已加载",false,true,true,false,true,true,true,true);
                     english.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-en-dark.png":"tray-en-light.png"));
                     english.CheckMenu();
+                    english.CheckStartupOptions(Path.Combine(Environment.CurrentDirectory,dark?"startup-en-dark.png":"startup-en-light.png"));
                     english.Close();
-                    if (string.Join(",", commands) != (dark ? "auto,watchNew,login,conflict,arm,show" : "auto,watchNew,login,cancel"))
+                    if (string.Join(",", commands) != (dark ? "auto,watchNew,login,conflict,show" : "auto,watchNew,login,cancel"))
                         throw new InvalidOperationException("Unexpected tray commands: " + string.Join(",", commands));
                     preview.Close();
                 }

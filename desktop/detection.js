@@ -14,7 +14,7 @@
   }
   function detectionProbe(){
     if(!detectCommand&&!detectionInfo?.job?.busy&&!modal?.querySelector('[data-detection]')&&
-        ![...views].some(v=>v.showingContext()))return null
+        !(prefs.dubiasShortcut&&[...views].some(v=>v.showingContext())))return null
     return {command:detectCommand,seen:detectSeen}
   }
   function receiveDetection(info){
@@ -35,7 +35,7 @@
   function paintDetection(){
     const row=modal?.querySelector('[data-detection]')
     if(row)row.innerHTML=detectionPanel()
-    for(const v of views)if(v.showingContext())v.display()
+    if(prefs.dubiasShortcut)for(const v of views)if(v.showingContext())v.display()
   }
   function detectionLink(){
     const job=detectionInfo?.job,top=job?.result?.rows?.[0]

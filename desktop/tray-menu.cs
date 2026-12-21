@@ -22,28 +22,29 @@ namespace PanelUI {
             return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName!="zh";
         }
         internal static string Status(string state,bool english){
-            if(!english)return state;
             switch(state){
-                case "等待新窗口":return "Waiting for Codex";
-                case "当前窗口未加载":return "Not connected";
-                case "正在连接":return "Connecting";
-                case "PowerTools 已加载":return "PowerTools is ready";
-                case "已暂停":return "Paused";
-                case "等待你按 Ctrl+Q 退出 Codex":return "Waiting for Ctrl+Q";
-                case "已跳过本次实例":return "Skipped this window";
-                case "已保留原版窗口":return "Original window kept";
-                case "已跳过无法确认的窗口":return "Unrecognized window skipped";
-                case "当前窗口状态已变化":return "Window state changed";
-                case "自动重启已达上限":return "Restart limit reached";
-                case "等待 Codex 侧栏":return "Waiting for sidebar";
-                case "正在处理登录启动冲突":return "Resolving startup conflict";
-                case "等待 Codex 会话空闲":return "Waiting for idle sessions";
-                case "正在切换新开的窗口":return "Reopening Codex";
-                case "输入框已连接":return "Composer connected";
-                case "等待退避重试":return "Waiting to retry";
-                case "等待本机调试端口":return "Waiting for local connection";
-                case "正在检查新窗口":return "Checking new window";
-                default:return "Please try again";
+                case "等待新窗口":return english?"Waiting for Codex":"等待 Codex 启动";
+                case "当前窗口未加载":return english?"Not connected":"尚未连接";
+                case "正在连接":return english?"Connecting":"正在连接";
+                case "PowerTools 已加载":return english?"Connected to Codex":"已连接 Codex";
+                case "已暂停":return english?"Auto-connect paused":"自动连接已暂停";
+                case "等待你按 Ctrl+Q 退出 Codex":return english?"Waiting for Codex to quit":"等待 Codex 退出";
+                case "已跳过本次实例":return english?"Window skipped":"已跳过此窗口";
+                case "已保留原版窗口":return english?"Not connected":"尚未连接";
+                case "已跳过无法确认的窗口":return english?"Cannot connect to this window":"无法连接此窗口";
+                case "当前窗口状态已变化":return english?"Window changed":"窗口已切换";
+                case "自动重启已达上限":return english?"Automatic retries paused":"自动重试已暂停";
+                case "等待 Codex 侧栏":return english?"Connecting":"正在连接";
+                case "正在处理登录启动冲突":return english?"Reconnecting":"正在重新连接";
+                case "等待 Codex 会话空闲":return english?"Waiting for idle sessions":"等待会话空闲";
+                case "正在切换新开的窗口":return english?"Reopening Codex":"正在重新打开 Codex";
+                case "输入框已连接":return english?"Composer connected":"已连接输入框";
+                case "等待退避重试":return english?"Waiting to retry":"等待重试";
+                case "等待本机调试端口":return english?"Connecting":"正在连接";
+                case "正在检查新窗口":return english?"Connecting":"正在连接";
+                case "面板未打开，请再点一次":return english?"Cannot open menu":"无法打开菜单";
+                case "操作未完成，请重试":return english?"Action failed":"操作未完成";
+                default:return english?"Not connected":"尚未连接";
             }
         }
     }
@@ -168,22 +169,23 @@ namespace PanelUI {
             content.Children.Add(explanation);card.Child=content;items.Children.Add(card);
             main=Row("arrow-clockwise",L("打开 Codex","Open Codex"),"main",out label);
             TextBlock unused;
-            takeoverNow=Row("plug",L("立即接管当前窗口","Connect this window now"),"takeoverNow",out unused);
-            skipInstance=Row("pause-circle",L("本次不接管","Skip this window"),"skipInstance",out unused);
+            takeoverNow=Row("plug",L("重开并连接","Reopen and connect"),"takeoverNow",out unused);
+            takeoverNow.ToolTip=L("将立即重新打开当前窗口。请先保存工作。","Save your work before reopening this window.");
+            skipInstance=Row("pause-circle",L("跳过此窗口","Skip this window"),"skipInstance",out unused);
             automatic=Toggle();
             auto=Row("lightning",L("自动连接","Auto-connect"),"auto",out unused,automatic);
-            auto.ToolTip=L("暂停后保留当前窗口和启动偏好。","Pause without changing this window or your startup preferences.");
+            auto.ToolTip=L("同时控制窗口重连和登录启动。暂停不影响已连接的窗口。","Controls automatic connections and sign-in launch. Pausing keeps the current window connected.");
             more=Row("gear-six",L("启动选项","Startup options"),"more",out unused);
             Add((Grid)more.Content,Glyph("arrow-line-right",sub,16),15,true);
             back=Row("arrow-counter-clockwise",L("返回主菜单","Back to main menu"),"back",out unused);
             newWindows=Toggle();
-            watchNew=Row("plug",L("从原图标启动时接管","Connect on normal launch"),"watchNew",out unused,newWindows);
-            watchNew.ToolTip=L("新开的普通窗口会在空闲时重开。若关闭超时，可能结束已隐藏的进程，未保存的内容可能丢失。","Reopens new windows when idle. After a timeout the hidden process may be stopped and unsaved work lost.");
+            watchNew=Row("plug",L("启动时自动重连","Reconnect on launch"),"watchNew",out unused,newWindows);
+            watchNew.ToolTip=L("手动启动 Codex 时，必要时会在空闲后重开窗口。退出超时可能强制关闭已隐藏的进程，未保存的内容可能丢失。","When you start Codex, reopen the window if needed once sessions are idle. A hidden app may be forced to quit after a timeout. Unsaved work can be lost.");
             atLogin=Toggle();
             login=Row("desktop",L("登录时启动 ChatGPT","Launch ChatGPT at sign-in"),"login",out unused,atLogin);
             login.ToolTip=L("登录 Windows 时启动一次。完全退出后不会自行重开。","Launch once at Windows sign-in. Quitting will not relaunch the app.");
             takeover=Toggle();
-            conflict=Row("shield-check",L("登录冲突时允许强退","Allow forced exit at sign-in"),"conflict",out unused,takeover);
+            conflict=Row("shield-check",L("登录冲突时允许强制退出","Force quit on sign-in conflict"),"conflict",out unused,takeover);
             conflict.ToolTip=L("仅在登录冲突、窗口已隐藏且会话空闲时生效。未保存的内容可能丢失。","Only for a hidden, idle instance in a sign-in conflict. Unsaved work can be lost.");
             arm=Row("arrow-clockwise",L("下次退出后重开一次","Reopen once after quitting"),"arm",out unused);
             Rule();
@@ -225,21 +227,19 @@ namespace PanelUI {
         }
         public void Refresh(string state,bool waiting,bool hasApp,bool attached,bool busy,bool watch,bool launchAtLogin,bool resolveLogin,bool cold,bool canTakeover=false,bool canSkipInstance=false) {
             enabled=watch;
-            string detail;string title=TrayLanguage.Status(state,English);
-            if(waiting){title=L("等待你手动退出","Waiting for you to quit");detail=L("按 Ctrl+Q 完全退出后，商店版会重开一次。","Quit with Ctrl+Q to reopen the Store app once.");}
-            else if(attached){title=L("已连接 Codex","Connected to Codex");detail=!enabled?L("自动连接已暂停，当前窗口不受影响。","Auto-connect is paused for future windows."):cold?L("下次从原图标打开即可。","Use the original icon next time."):L("侧栏已就绪，可以查看对话用量。","View session usage in the sidebar.");}
-            else if(!enabled){title=L("已暂停自动连接","Auto-connect paused");detail=L("当前窗口不受影响。","This window stays connected.");}
-            else if(state=="输入框已连接"){detail=L("展开左侧导航查看 PowerTools。","Expand the sidebar to see PowerTools.");}
-            else if(state=="正在处理登录启动冲突"){detail=L("正在等待普通实例退出。可在启动选项中关闭强退。","Waiting for the app to exit. You can disable forced exit in Startup options.");}
-            else if(state=="等待 Codex 会话空闲"){detail=L("会话空闲后将自动连接。","Connection will resume when sessions are idle.");}
-            else if(state=="等待退避重试"){detail=L("上次切换中止，空闲时自动重试。","Retrying when idle after an interrupted switch.");}
-            else if(state=="已跳过本次实例"){detail=L("完全退出再打开后自动恢复。","Quit and reopen to resume auto-connect.");}
-            else if(state=="自动重启已达上限"){detail=L("本小时不再自动重试。","No more automatic retries this hour.");}
-            else if(state=="正在切换新开的窗口"){detail=L("窗口可能短暂隐藏并重新打开。","The window may briefly disappear and reopen.");}
-            else if(busy){detail=L("正在连接本机客户端。","Connecting to the desktop app.");}
-            else if(hasApp){detail=canTakeover?L("可立即连接，也可按 Ctrl+Q 退出后重开。","Connect now or quit with Ctrl+Q and reopen."):L("选择下方操作，再按 Ctrl+Q 退出。","Choose an action below, then quit with Ctrl+Q.");}
-            else{title=L("等待启动","Ready to launch");detail=cold?L("从原来的 ChatGPT 图标打开即可。","Open ChatGPT from the original icon."):launchAtLogin?L("下次登录 Windows 时启动一次。","Launch once at the next Windows sign-in."):L("从这里打开商店版并加载侧栏。","Open the Store app here to load the sidebar.");}
-            status.Text=title;explanation.Text=detail;
+            // Routine states fit on one line. Reserve secondary text for an action or a safety limit.
+            string title=TrayLanguage.Status(state,English),detail=null;
+            if(waiting){
+                title=L("等待 Codex 退出","Waiting for Codex to quit");
+                detail=L("保存工作后按 Ctrl+Q。","Save your work and press Ctrl+Q.");
+            }
+            else if(attached)title=L("已连接 Codex","Connected to Codex");
+            else if(!enabled)title=L("自动连接已暂停","Auto-connect paused");
+            else if(state=="自动重启已达上限")detail=L("本小时内不再自动重试。","No more retries this hour.");
+            else if(!hasApp&&!busy)title=L("等待 Codex 启动","Waiting for Codex");
+            status.Text=title;
+            explanation.Text=detail??"";
+            Visible(explanation,detail!=null);
             dot.Fill=attached?green:waiting||busy?blue:hasApp&&enabled?ColorOf(dark?"ECB86F":"AF711B"):sub;
             primaryAction=waiting?"cancel":attached?"show":hasApp?"arm":"open";
             var glyphs=(Grid)main.Content;
@@ -256,7 +256,7 @@ namespace PanelUI {
             SetToggle(newWindows,cold);
             watchNew.IsEnabled=enabled;
             watchNew.Opacity=enabled?1:.48;
-            ToggleName(watchNew,L("从原图标启动时接管","Connect on normal launch"),cold);
+            ToggleName(watchNew,L("启动时自动重连","Reconnect on launch"),cold);
             SetToggle(atLogin,launchAtLogin);
             login.IsEnabled=enabled;
             login.Opacity=enabled?1:.48;
@@ -265,8 +265,9 @@ namespace PanelUI {
             conflict.IsEnabled=enabled;
             conflict.Opacity=enabled?1:.48;
             SetToggle(takeover,resolveLogin);
-            ToggleName(conflict,L("登录冲突时允许强退","Allow forced exit at sign-in"),resolveLogin);
-            allowArm=attached && enabled && !waiting;
+            ToggleName(conflict,L("登录冲突时允许强制退出","Force quit on sign-in conflict"),resolveLogin);
+            // One-shot reopen remains the main recovery action for an unconnected window.
+            allowArm=attached && enabled && !waiting && !cold;
             ToggleName(auto,L("自动连接","Auto-connect"),enabled);
             LayoutRows();
         }
@@ -291,14 +292,35 @@ namespace PanelUI {
         bool keyboard;
         public void CheckMenu(){
             Pop(true);
+            if((explanation.Visibility==Visibility.Visible)!=(primaryAction=="cancel"))
+                throw new InvalidOperationException("Unexpected status detail");
             if(watchNew.Visibility==Visibility.Visible||auto.Visibility!=Visibility.Visible)throw new InvalidOperationException("Tray home");
             auto.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if(auto.Visibility==Visibility.Visible||watchNew.Visibility!=Visibility.Visible)throw new InvalidOperationException("Startup options");
+            if(arm.Visibility==Visibility.Visible)throw new InvalidOperationException("Redundant reopen action");
             foreach(var b in new[]{watchNew,login,conflict,arm})if(b.Visibility==Visibility.Visible)b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             main.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Hide();
+        }
+        public void CheckStartupOptions(string file) {
+            Refresh("PowerTools 已加载",false,true,true,false,true,true,true,true);
+            Page(true);
+            if(arm.Visibility==Visibility.Visible||conflict.Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("Automatic startup actions");
+            Snapshot(file);
+            Refresh("PowerTools 已加载",false,true,true,false,true,false,false,false);
+            if(arm.Visibility!=Visibility.Visible||conflict.Visibility==Visibility.Visible)
+                throw new InvalidOperationException("Manual startup actions");
+            Page(false);
+            Refresh("当前窗口未加载",false,true,false,false,true,false,false,true);
+            if(primaryAction!="arm"||explanation.Visibility==Visibility.Visible)
+                throw new InvalidOperationException("Manual recovery");
+            foreach(var s in new[]{"等待新窗口","等待退避重试","等待本机调试端口","正在检查新窗口","已跳过本次实例","等待 Codex 会话空闲"}) {
+                Refresh(s,false,s!="等待新窗口",false,false,true,true,true,true);
+                if(explanation.Visibility==Visibility.Visible)throw new InvalidOperationException("Unexpected guidance");
+            }
         }
         public void Snapshot(string file) {
             var visual=(FrameworkElement)Content;

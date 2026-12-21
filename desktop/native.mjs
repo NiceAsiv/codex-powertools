@@ -66,7 +66,7 @@ function reportMount(page){
 }
 async function refresh(run){
   phase='probe'
-  let page=await run('globalThis.__codexPowerTools?.version==="0.10.9" && globalThis.__codexPowerTools.uiRevision===10 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.10.9" && globalThis.__codexPowerTools.uiRevision===16 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     phase='mount'
     if(!failures)trace('event=install-ui')
@@ -126,12 +126,21 @@ async function refresh(run){
   const footerLimit=Number.isSafeInteger(page.footerLimit)&&page.footerLimit>0?page.footerLimit:0
   const st=fs.statSync(file),revision=st.mtimeMs+':'+st.size+':'+footerLimit
   if(page.revision===revision&&!page.need)return
+  const previous=lastId===id?lastStats:null
   if(lastId!==id||lastRevision!==revision){
     lastStats=stats(file,footerLimit);lastId=id;lastRevision=revision
   }
   if(!lastStats)return
   const args=[id,revision,lastStats]
-  if(page.need)args.push((await backend.inspect({kind:'context',id}))?.result??null)
+  // When the user is reading the panel, deliver the usage record and its
+  // breakdown together. Non-usage log writes need no tokenizer work.
+  const changed=!previous||previous.usage.total_tokens!==lastStats.usage.total_tokens||
+    previous.steps!==lastStats.steps||previous.compact!==lastStats.compact||
+    previous.window!==lastStats.window||previous.model!==lastStats.model
+  if(page.need||page.contextOpen&&changed){
+    const result=(await backend.inspect({kind:'context',id}))?.result
+    args.push(result?.total===lastStats.usage.total_tokens?result:null)
+  }
   await run(`globalThis.__codexPowerTools.receive(...${JSON.stringify(args)})`)
 }
 async function tick(){

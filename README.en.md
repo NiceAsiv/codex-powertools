@@ -1,52 +1,80 @@
 # Codex PowerTools
 
-[简体中文](README.md) · English　|　[Windows releases](https://github.com/NiceAsiv/codex-powertools/releases/latest) · [User guide in Chinese](desktop/README.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · English　|　[Download v0.10.9 for Windows](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.9/Codex-PowerTools-v0.10.9-Windows.zip) · [SHA-256](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.9/Codex-PowerTools-v0.10.9-Windows.zip.sha256) · [Release notes](https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.10.9) · [User guide in Chinese](desktop/README.md)
 
-Codex PowerTools is an open-source measurement tool for Codex Desktop on Windows. It reconstructs request sequences from local session logs, displays context usage and generation speed in the composer, and aggregates usage by time interval, project, and model. An optional Dubias test compares the response patterns of fresh samples against a model reference set.
+Codex PowerTools shows context usage and estimated generation speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, and model.
 
 This community-maintained project supports the Microsoft Store edition of Codex on Windows 10 and 11. Some versions appear as ChatGPT. The code is available under the [MIT license](LICENSE).
 
-![Overview of local requests, tokens, estimated cost, usage heatmap and model health](desktop/overview-en.png)
+![Context breakdown and cache reuse on the left, session statistics and the last 14 requests on the right](desktop/metrics-en.png)
 
-*Figure 1. Local session usage over the selected interval. All screenshots use illustrative data.*
+*Figure 1. Two views of the same session, opened separately. Hover for details, click to pin, and press Esc to close. All screenshots use sample data.*
 
 ## Installation and upgrades
 
-Download the Windows ZIP and its `.sha256` file from [GitHub Releases](https://github.com/NiceAsiv/codex-powertools/releases/latest). Verify the archive with `Get-FileHash` and extract it. To install the tray helper, open PowerShell in the extracted directory and run the following command.
+1. Download the Windows ZIP and the matching `.sha256` file above. Run `Get-FileHash .\Codex-PowerTools-v0.10.9-Windows.zip -Algorithm SHA256` in PowerShell and compare the hash with the first field in the checksum file.
+2. If the hashes match, extract the entire archive. Open PowerShell in the extracted folder and run this command to install PowerTools with the tray helper.
 
 ```powershell
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 ```
 
-If the standard client is running, choose **Reopen once after quitting** from the tray, save your work, and press **Ctrl+Q**. The helper reopens the same Store app. Select **PowerTools** in the sidebar. For on-demand use without a login helper, run `install.cmd` instead and launch `%LOCALAPPDATA%\CodexPowerTools\start.ps1` in PowerShell after fully quitting the client.
+3. If a standard window is already running, choose **Reopen once after quitting** from the tray, save your work, and press **Ctrl+Q**. The helper reopens the same Store app. Select **PowerTools** in the sidebar.
 
-- This guide covers the **main branch**. Version 0.10.8 introduced in-app updates. Version 0.10.9 adds model fingerprinting, a bilingual interface, and a simplified tray menu. Check the release notes for the features in each download. To try unreleased changes, [build from source](#building-from-source).
-- For updates, select **Settings → System → Check for updates**. Compatible interface and analytics modules can update while sessions are idle. Changes to the native tray or launcher require a new installation. Users on v0.10.7 or earlier need one manual upgrade.
+**Upgrading from v0.10.7 or earlier** requires one manual installation of v0.10.9. For subsequent releases, select **Settings → System → Check for updates**. Compatible interface and analytics changes can apply while sessions are idle. Automatic installation is off by default. Changes to the native tray or launcher require a new installation.
+
+For on-demand use without a login helper, run `install.cmd` instead. After fully quitting the client, run `powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1"`.
+
+## Composer indicators
+
+With the default settings, the ring and percentage stay green through 60% of the context window, shift gradually to amber at 80%, and reach red at 95%. Adjust **Warning threshold** in **Settings → Usage & metrics**. This visual warning does not trigger compaction. The speed icon and value keep their color when the panel opens.
+
+<img src="desktop/context-ramp.png" width="490" alt="Context colors at 42%, 70%, 80%, 90%, and 98% usage in dark and light themes">
+
+During generation, the popover keeps the last complete breakdown until the new counts and categories agree. Expanded rows and scroll position stay in place. Switching sessions or compacting the context clears the previous breakdown.
+
+Under **Settings → Usage & metrics → Metric popovers**, charts are on by default. The Dubias shortcut and bottom toolbar are off by default. Each has its own switch. Hiding charts keeps the numbers and expandable categories visible.
 
 ## Measurements and interpretation
 
-Hover over a composer indicator for details, click to pin the panel, and press Esc to dismiss it.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="desktop/overview-en-dark.png">
+  <img src="desktop/overview-en.png" alt="Local requests, token usage, estimated cost, the usage heatmap, and model health">
+</picture>
+
+*Figure 2. Overview aggregates local sessions in the selected interval. Switching conversations preserves the interval.*
 
 | Measure | Data and method | Limitations |
 | --- | --- | --- |
 | Context usage | Latest recorded token count relative to the context window. Category sizes use o200k tokenization. | Category sizes are estimates. Compaction can change the total. |
 | Generation speed | Output tokens per interval between requests, excluding identifiable tool time. | Queuing, network latency, and logging delays can affect the estimate. |
 | Requests and caching | Deduplication by request identifier. Cache hit rates are weighted by known input token counts. | The log may omit requests and errors. |
-| Limits and cost | Local quota snapshots and per-request estimates based on model, input length, cache usage, and output. Prices come from [OpenAI](https://developers.openai.com/api/docs/pricing) or local overrides. | Totals exclude unpriced requests. Estimates do not determine the subscription bill. |
+| Limits and cost | Local quota snapshots and per-request estimates based on model, service tier, input length, cache reads and writes, and output. Prices come from [OpenAI](https://developers.openai.com/api/docs/pricing) or local overrides. | Totals exclude unpriced requests. Estimates do not determine the subscription bill. |
 
-**Overview** aggregates all local sessions in the selected interval. The default interval follows the current weekly quota cycle. Switching conversations preserves that scope. Filter **Requests** or **Errors** to inspect the current session. CLI sessions, subagents, and background reviews can be included independently.
+**Overview** defaults to the current weekly quota cycle. If no valid weekly limit is available, the interval starts on Monday. Filter **Requests** or **Errors** to inspect the current session. CLI sessions, subagents, and background reviews can be included independently.
 
 The panel shows cached statistics first and processes new log records in the background. It displays up to 60,000 recent events. Projects with identical folder names and sessions from different accounts on the same machine may be grouped together.
 
+**Pricing** compares rates by speed and context length. Selecting a rate only changes the table. Estimates use the service tier recorded for each request, then the session setting for the same model, then Standard. Hover over a cost in **Requests** to inspect the source and cache counts.
+
+Ordinary input excludes cache reads and writes. [Prompt cache](https://developers.openai.com/api/docs/guides/prompt-caching) writes are priced separately for 30-minute and 12-hour lifetimes. When the log provides only a write total, estimates assume 30 minutes. Under **Settings → Usage & metrics → Cache write lifetime**, choose 12 hours or skip those requests.
+
+<details>
+<summary>View rates by service tier, context length, and cache lifetime</summary>
+
+![Pricing controls and rates for input, output, cache reads, and 30-minute and 12-hour writes](desktop/price-preview-en.png)
+
+</details>
+
 ## Dubias model fingerprinting
 
-Open **Settings → Usage & metrics → Dubias** or the **Model fingerprinting** link in the context panel. Check the last applied model, reasoning effort, and service tier. The test requires a local session with a recorded OpenAI provider and an active ChatGPT sign-in in Codex.
+Open **Settings → Usage & metrics → Dubias**. If you enabled the Dubias shortcut, you can also open it from the context popover. Check the last applied model, reasoning effort, and service tier. The test requires a local session with a recorded OpenAI provider and an active ChatGPT sign-in in Codex.
 
 Selecting **Run test** submits three independent numerical prompts in sequence through the bundled Codex CLI. **These requests consume account quota**. You can stop the test at any time. Requests already sent may still incur charges. Opening the dashboard or switching languages does not start a test.
 
 ![Dubias settings and candidate ranking](desktop/detection-en.png)
 
-*Figure 2. Simulated candidate ranking. Reference A–C are illustrative labels.*
+*Figure 3. Simulated candidate ranking. Reference A–C are illustrative labels.*
 
 [lmfpd-sdk](https://www.npmjs.com/package/lmfpd-sdk) scores new responses locally against a reference set. The panel reports usable samples, reference date, scores, and relative weights. The rankings depend on the models represented in the reference set, generation settings, and sampling variability. Relative weights apply only to the candidate set. They cannot establish which model produced a previous reply.
 
@@ -59,7 +87,7 @@ Selecting **Run test** submits three independent numerical prompts in sequence t
   <img src="desktop/tray-en-light.png" width="288" alt="Tray menu with a single Auto-connect switch and a Startup options submenu">
 </picture>
 
-**Auto-connect** controls future connections. Pausing it preserves the current window and individual preferences. **Startup options** groups normal launch, sign-in, and conflict handling. The helper keeps the original taskbar icon.
+**Auto-connect** controls future connections. Pausing it preserves the current window and individual preferences. Under **Startup options**, enable **Reconnect on launch** to connect when you start Codex from the taskbar. Launching ChatGPT at sign-in and handling startup conflicts are optional. The helper keeps the original taskbar icon.
 
 > Optional normal-launch handling waits for idle sessions, then closes and reopens a standard window. If normal shutdown times out, the helper may terminate a hidden process after checking its identity and session state. Save unsaved work before enabling this option.
 

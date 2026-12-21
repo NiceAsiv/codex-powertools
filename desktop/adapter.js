@@ -12,6 +12,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     if(root?.dataset.composerPlacement==='home' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id))return ''
     return id
   }
+  const contextOpen=()=>[...views].some(view=>view.showingContext())
   function requestBreakdown(){if(data&&detail.context===undefined)want=true}
   function update(){
     for(const v of views)v.display()
@@ -63,14 +64,25 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     }else{
       const used=stats.usage.total_tokens,w=stats.window
       if(!num(used)||!num(w)||w===0)return false
+      const before=detail,open=contextOpen()
+      const compatible=data?.w===w&&before.speed?.compact===stats.compact&&before.speed?.model===stats.model
+      const same=compatible&&data.used===used&&before.speed.steps===stats.steps
       data={key:revision,used,w,p:used/w*100,last:stats.usage,series:stats.series}
-      const previous=detail.context
       detail={speed:stats}
-      if(groups!==undefined){
-        detail.context=groups?.total===used?groups:null
-        want=false
-      }else if(previous?.total===used)detail.context=previous
-      if(detail.context===undefined && [...views].some(v=>v.showingContext()))want=true
+      // Hold one coherent frame during an update. Never pair old category
+      // counts with a new denominator or carry them past a compaction.
+      if(groups?.total===used&&groups.categories?.length){
+        detail.context=groups
+        detail.frame={data,groups}
+      }else if(groups===undefined&&same){
+        detail.context=before.context
+        detail.frame=before.context?{data,groups:before.context}:before.frame
+        detail.retried=before.retried
+      }else if(compatible&&open&&before.frame&&(!before.retried||groups===undefined)){
+        detail.frame=before.frame
+        detail.retried=groups!==undefined
+      }else if(groups!==undefined)detail.context=null
+      want=open&&detail.context===undefined
     }
     update()
     return true
@@ -91,11 +103,12 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       if(modal&&(editing||modal.querySelector('.import:not([hidden]) textarea')?.value))return false
       return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group}
     },
-    version:'0.10.9',uiRevision:10,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
+    version:'0.10.9',uiRevision:16,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
-      return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want,
+      const reading=contextOpen()
+      return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want&&reading,contextOpen:reading,
         locale,detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },

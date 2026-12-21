@@ -12,7 +12,7 @@ function mount({container,model}){
         <button type="button" class="icon pin" aria-label="${tx('固定面板')}" title="${tx('固定面板')}">${ico('push-pin')}</button>
         <button type="button" class="icon close" aria-label="${tx('关闭')}" title="${tx('关闭')}">${ico('x')}</button>
       </div></div><div class="body"></div>
-      <div class="chat-tools">
+      <div class="chat-tools" hidden>
         <button data-outline title="${tx('对话目录')}">${ico('list-bullets')}${tx('目录')}</button>
         <button data-id title="${tx('复制会话 ID')}">${ico('copy')}${tx('会话 ID')}</button>
         <button data-resume title="${tx('复制 codex resume 命令')}">${ico('terminal-window')}${tx('续聊')}</button>
@@ -40,14 +40,18 @@ function mount({container,model}){
     panel.querySelector('[data-id]').onclick=e=>chatCopy(e.currentTarget,selected)
     panel.querySelector('[data-resume]').onclick=e=>chatCopy(e.currentTarget,'codex resume '+selected)
     panel.querySelector('[data-outline]').onclick=()=>{
-      if(!outline.hidden){outline.hidden=true;outline.replaceChildren();body.hidden=false;place();return}
+      if(!outline.hidden){
+        outline.hidden=true;outline.replaceChildren();body.hidden=false
+        if(active===0)requestBreakdown()
+        render(true);return
+      }
       pinned=true;render(true)
       const scope=document.querySelector('[data-thread-user-message-navigation-content]')||document.querySelector('main')
       const rail=[...document.querySelectorAll('button[data-thread-user-message-navigation-item-id]')]
       const questions=rail.length?rail:[...scope?.querySelectorAll('[data-user-message-bubble],[data-message-author-role=user]')||[]]
       const headings=[...scope?.querySelectorAll('h1,h2,h3')||[]].filter(h=>!h.closest('pre,[data-user-message-bubble]'))
       const items=[...questions,...headings]
-      body.hidden=true;outline.hidden=false
+      body.hidden=true;outline.hidden=false;panel.removeAttribute('data-context')
       outline.innerHTML=searchField(tx('搜索提问或标题'),'outline')+'<div class="outline-rows"></div>'
       const list=outline.lastElementChild
       const labels=items.map((el,i)=>{
@@ -86,7 +90,9 @@ function mount({container,model}){
       if(active<0||!panel.matches(':popover-open'))return
       const b=buttons[active].getBoundingClientRect(),v=window.innerHeight
       const up=b.top-18,down=v-b.bottom-18,above=up>320||up>=down
-      panel.style.maxHeight=Math.max(40,above?up:down)+'px'
+      const available=Math.max(40,Math.min(above?up:down,Math.max(290,Math.round(v*.58))))
+      panel.style.maxHeight=available+'px'
+      panel.toggleAttribute('data-short',available<300)
       const w=panel.offsetWidth,h=panel.offsetHeight
       const left=Math.min(window.innerWidth-w-10,Math.max(10,b.left+b.width/2-w/2))
       panel.style.left=Math.round(left)+'px'
@@ -190,7 +196,7 @@ function mount({container,model}){
       ring.style.transform='rotate(-90deg)'
       context.querySelector('svg')?.remove()
       context.prepend(ring)
-      context.classList.toggle('warn',prefs.warn&&p>=prefs.threshold)
+      context.style.color=contextColor(p)
       host.toggleAttribute('gray',prefs.style==='gray')
       host.toggleAttribute('symbols',prefs.iconsOnly)
       const available=(detail.speed?.quota?.windows||[]).filter(usable).sort((a,b)=>b.used-a.used)
@@ -211,25 +217,46 @@ function mount({container,model}){
       context.setAttribute('aria-label',`${tx('上下文窗口，已使用')} `+pct(p))
       speed.setAttribute('aria-label',`${tx('会话统计，估算速度')} `+dec(s)+' tok/s')
     }
+    let lastMarkup
     function render(keep=false){
       if(active<0)return
-      const wasOpen=keep?[...body.querySelectorAll('details[open]')].map(x=>x.dataset.group):[]
-      const offset=keep?panel.scrollTop:0
-      const type=active===0?'context':'speed'
-      const name=active===0?tx('上下文窗口'):tx('会话统计')
+      const reading=active===0
+      const name=reading?tx('上下文窗口'):tx('会话统计')
       panel.setAttribute('aria-label',name)
-      panel.querySelector('.title').innerHTML=ico(active===0?'stack':'chart-line')+name
+      panel.toggleAttribute('data-context',reading&&outline.hidden)
+      panel.querySelector('.title').textContent=name
       pin.setAttribute('aria-pressed',String(pinned))
       pin.title=pinned?tx('取消固定'):tx('固定面板')
       pin.setAttribute('aria-label',pin.title)
-      if(!data)body.innerHTML=`<p class="wait">${tx('等待本地会话写入用量记录')}</p>`
-      else {
-        body.innerHTML=(active===0?contextView:speedView)(data,detail[type],detail[type]===undefined)+(active===0?detectionLink():'')
-        body.querySelectorAll('details').forEach(x=>{if(wasOpen.includes(x.dataset.group))x.open=true})
-        if(active===1)bindPlot(panel,detail.speed?.series||data.series)
-      }
-      panel.scrollTop=offset
+      const frame=reading&&detail.frame
+      let markup
+      if(!data)markup=`<p class="wait">${tx('暂无用量数据')}</p>`
+      else if(reading)markup=contextView(frame?.data||data,frame?.groups||detail.context)+(prefs.dubiasShortcut?detectionLink():'')
+      else markup=speedView(data,detail.speed,detail.speed===undefined)
+      // An unrelated log write (or the tray polling) must not disturb a
+      // focused row, a text selection or the reader's scroll position.
+      if(keep&&lastMarkup===markup){place();return}
+      const wasOpen=keep?[...body.querySelectorAll('details[open]')].map(x=>x.dataset.group):[]
+      const offset=keep?panel.scrollTop:0
+      const bodyOffset=keep?body.scrollTop:0
+      const listOffset=keep?body.querySelector('.context-list')?.scrollTop:0
+      const focused=keep&&root.activeElement?.closest('details')?.dataset.group
+      const plotFocused=keep&&root.activeElement?.matches('.plot')
+      const onLink=keep&&root.activeElement?.hasAttribute('data-open-detection')
+      lastMarkup=markup
+      body.innerHTML=markup
+      body.querySelectorAll('details').forEach(x=>{
+        if(wasOpen.includes(x.dataset.group))x.open=true
+        if(focused===x.dataset.group)x.querySelector('summary')?.focus({preventScroll:true})
+      })
+      if(onLink)body.querySelector('[data-open-detection]')?.focus({preventScroll:true})
+      if(!reading&&data)bindPlot(panel,detail.speed?.series||data.series)
+      if(plotFocused)body.querySelector('.plot')?.focus({preventScroll:true})
       place()
+      const list=body.querySelector('.context-list')
+      if(list&&listOffset)list.scrollTop=listOffset
+      body.scrollTop=bodyOffset
+      panel.scrollTop=offset
     }
     function show(n){
       if(host.hidden||!host.isConnected)return
@@ -237,7 +264,10 @@ function mount({container,model}){
       const same=active===n
       active=n
       buttons.forEach((b,i)=>{b.classList.toggle('on',i===n);b.setAttribute('aria-expanded',String(i===n))})
-      if(n===0)requestBreakdown()
+      if(n===0){
+        if(!same&&detail.context===undefined)detail.frame=null
+        requestBreakdown()
+      }
       if(!panel.matches(':popover-open'))panel.showPopover()
       render(same)
     }
@@ -287,6 +317,11 @@ function mount({container,model}){
       context.hidden=!prefs.context
       speed.hidden=!prefs.speed
       chips()
+      panel.querySelector('.chat-tools').hidden=!prefs.popoverTools
+      if(!outline.hidden&&(!prefs.popoverTools||!prefs.outline)){
+        outline.hidden=true;outline.replaceChildren();body.hidden=false
+        if(active===0)requestBreakdown()
+      }
       panel.querySelector('[data-outline]').hidden=!prefs.outline
       for(const el of panel.querySelectorAll('[data-id],[data-resume]'))el.hidden=!prefs.session
       host.hidden=!prefs.enabled||!data||(!prefs.context&&!prefs.speed&&allowance.hidden)
@@ -294,7 +329,7 @@ function mount({container,model}){
       size()
       if(active>=0)render(true)
     }
-    const view={close,display,showingContext:()=>active===0,showing:()=>active!==-1}
+    const view={close,display,showingContext:()=>active===0&&outline.hidden,showing:()=>active!==-1}
     views.add(view)
     display()
     return ()=>{

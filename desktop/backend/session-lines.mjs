@@ -2,6 +2,41 @@
 import fs from 'node:fs'
 // Cache only usage records and timing fields. Never retain conversation bodies.
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
+function tierOf(value){
+  switch(value){
+    case 'priority':case 'fast':return 'fast'
+    case 'batch':case 'flex':case 'ultrafast':return value
+    case 'default':case 'standard':return 'standard'
+    case undefined:case null:case 'auto':return null
+    default:return 'unknown'
+  }
+}
+export function priceSetting(p){
+  const model=p?.model
+  return typeof model==='string'&&/^[\w.:-]{1,90}$/.test(model)?{model,tier:tierOf(p.service_tier)}:null
+}
+// A response may be served at a different tier from the session preference.
+// A setting never prices a different model (for example an automatic review).
+export function billing(model,p,u,setting){
+  const requested=p.service_tier??u.service_tier
+  const actual=tierOf(requested)
+  const inherited=requested==null&&setting?.model===model?setting?.tier:null
+  const tier=actual??inherited??'standard'
+  const tierSource=actual?'request':inherited?'session':'assumed'
+  const detail=u.input_tokens_details
+  const cached=count(u.cached_input_tokens??detail?.cached_tokens)
+  const split=detail?.cache_write_tokens_details??u.cache_write_tokens_details
+  const total=u.cache_write_input_tokens??detail?.cache_write_tokens??u.cache_write_tokens
+  const w30=count(split?.ttl_30m_tokens??0),w12=count(split?.ttl_12h_tokens??0)
+  const written=count(total??(w30+w12))
+  const result={tier,tierSource,cached,written}
+  if(split!=null){
+    if(w30==null||w12==null||w30+w12!==written)result.invalidWrites=true
+    else if(written>0)Object.assign(result,{w30,w12})
+  }
+  if(written==null)result.invalidWrites=true
+  return result
+}
 export function quota(limits,t){
   if(!limits||!Number.isFinite(t))return
   const windows=[limits.primary,limits.secondary].flatMap(w=>{
@@ -25,7 +60,7 @@ export function sessionLines(file){
  for(const line of completeLines(file,cursor,st.size)){
  if(!line)continue
  const head=line.subarray(0,250).toString()
- if(!/token_usage_record|compacted|event_msg|response_item/.test(head))continue
+ if(!/token_usage_record|turn_context|compacted|event_msg|response_item/.test(head))continue
  // Compaction records can contain retained images. Count the event from its header only.
  if(head.split('"payload"',1)[0].match(/"type"\s*:\s*"compacted"/)){
  cursor.rows.push({type:'compacted',payload:{}})
@@ -38,20 +73,24 @@ export function sessionLines(file){
  }
  let x;try{x=JSON.parse(line.toString())}catch{continue}
  const p=x.payload||{}
+ if(x.type==='turn_context'){
+ cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model:p.model,service_tier:p.service_tier}})
+ continue
+ }
  if(x.type==='event_msg'&&p.type==='thread_settings_applied'&&p.thread_settings){
  const {model,model_provider_id,service_tier,reasoning_effort}=p.thread_settings
  cursor.rows.push({type:x.type,payload:{type:p.type,model,model_provider_id,service_tier,reasoning_effort}})
  continue
  }
  if(x.type==='token_usage_record'){
- const {model,response_id,usage,thread_token_usage}=p
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model,response_id,usage,thread_token_usage}});continue
+ const {model,response_id,usage,thread_token_usage,service_tier}=p
+ cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model,response_id,usage,thread_token_usage,service_tier}});continue
  }
  if(x.type==='compacted'||p.type?.includes('call')||['task_started','task_complete','turn_aborted','error','retry','automatic_retry','token_count'].includes(p.type))
  cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{type:p.type,call_id:p.call_id,
    turn:typeof p.turn_id==='string'&&/^[\da-f-]{36}$/i.test(p.turn_id)?p.turn_id.slice(-12):null,
    duration:count(p.duration_ms),quota:quota(p.rate_limits,Date.parse(x.timestamp)),
-   latest:p.info?.last_token_usage,cumulative:p.info?.total_token_usage,
+   latest:p.info?.last_token_usage,cumulative:p.info?.total_token_usage,service_tier:p.service_tier??p.info?.service_tier,
    model_context_window:p.model_context_window||p.info?.model_context_window,time_to_first_token_ms:p.time_to_first_token_ms}})
  }
  return cursor.rows

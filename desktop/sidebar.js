@@ -23,6 +23,11 @@
     const d=b.dataset
     if(d.update)return requestUpdate(d.update)
     if(d.detect){if(e.isTrusted)requestDetection(d.detect);return}
+    if(d.tier||d.processing){
+      const tier=d.tier||d.processing
+      if(!editing&&tierIds.includes(tier))priceTier=tier
+      return paint()
+    }
     if(d.band){priceBand=d.band;return paint()}
     if('reprice' in d)return requestPricing(true)
     if('editPrices' in d){editing=!editing;return paint(true)}

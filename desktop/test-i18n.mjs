@@ -31,7 +31,17 @@ try{
   const result={started:Date.now(),result:{used:3,date:'2026-06-01',decision:'scored',rows:[
     {name:'Reference A',score:0.961,probability:.913},{name:'Reference B',score:.544,probability:.063},{name:'Reference C',score:.438,probability:.024}
   ]}}
+  await entry.click()
+  await go('settings')
+  await category('stats')
+  const shortcut=dialog.locator('[data-pref=dubiasShortcut]')
+  assert.equal(await shortcut.isChecked(),false)
+  assert.equal(await dialog.locator('[data-pref=popoverTools]').isChecked(),false)
+  assert.equal(await dialog.locator('[data-pref=popoverCharts]').isChecked(),true)
+  await shortcut.check()
+  await dialog.locator('[data-close]').click()
   await page.locator('.chip.context').click()
+  assert.equal(await page.locator('section[popover] .chat-tools').isVisible(),false)
   await page.locator('[data-open-detection]').click()
   assert.ok(await dialog.locator('[data-detection]').isVisible())
   assert.equal(await reply(null),undefined)
@@ -45,6 +55,7 @@ try{
   assert.match(await dialog.locator('[data-detection]').innerText(),/91\.3%/)
   await dialog.screenshot({path:'dist/detection-zh.png'})
   assert.equal(await locale('en-US'),'en')
+  assert.ok(await shortcut.isChecked())
   await reply(result)
   assert.equal(await dialog.locator('[data-detect=start]').innerText(),'Run test')
   await dialog.screenshot({path:'dist/detection-en.png'})
@@ -69,6 +80,14 @@ try{
     for(const tab of ['overview','events','errors','quota','prices','settings']){
       await go(tab)
       if(tab==='overview')await dialog.locator('.tiles').waitFor()
+      if(tab==='prices'){
+        await dialog.locator('[data-tier=batch]').click()
+        await dialog.locator('[data-processing=flex]').click()
+        assert.equal(await dialog.locator('[data-processing=flex]').getAttribute('aria-pressed'),'true')
+        if(await dialog.locator('.price-choice .segments').evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth+2)))errors.push('pricing options overflow '+width)
+        if(await dialog.locator('.scroll-x').evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth+2)))errors.push('price table overflow '+width)
+        if(width===320)await dialog.screenshot({path:'dist/price-narrow.png'})
+      }
       for(const section of tab==='settings'?['general','motion','chat','system','stats']:['']){
         if(section)await category(section)
         if(section==='stats')await reply(result)
