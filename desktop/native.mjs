@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import createBackend,{locate,stats} from './backend/main.mjs'
 import {desktopPages} from './backend/targets.mjs'
+import {createHistory} from './backend/analytics.mjs'
 const read=name=>fs.readFileSync(new URL(name,import.meta.url),'utf8')
 const source=read('./renderer.js'),fonts=read('./fonts.json')
 const port=Number(process.argv[2])
@@ -14,6 +15,23 @@ if(smoke && (!process.argv.includes('--once') ||
   throw Error('Run the UI smoke test with a disposable profile only')
 }
 const backend=createBackend()
+const history=createHistory()
+let task
+async function sendHistory(run,page){
+  const id=page?.report
+  if(!Number.isSafeInteger(id)||!id){
+    if(task?.done)task=null
+    return
+  }
+  if(task&&!task.done)return
+  if(task?.id!==id){
+    const job=task={id}
+    history(page.id).then(result=>{job.result=result;job.done=true},()=>{job.result=null;job.done=true})
+    return
+  }
+  await run(`globalThis.__codexPowerTools.history(${id},${JSON.stringify(task.result)})`)
+  task=null
+}
 let lastId,lastRevision,lastStats,confirmed=false
 let prevStatus=''
 function reportMount(page){
@@ -23,7 +41,7 @@ function reportMount(page){
   try{fs.writeFileSync(new URL('launcher.status',import.meta.url),state);prevStatus=state}catch{}
 }
 async function refresh(run){
-  let page=await run('globalThis.__codexPowerTools?.version==="0.8.3" && globalThis.__codexPowerTools.uiRevision===3 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.9.0" && globalThis.__codexPowerTools.uiRevision===4 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     await run(`globalThis.__codexPowerTools?.dispose?.();globalThis.__codexPowerTools=${source}(${fonts});void 0`)
     page=await run('globalThis.__codexPowerTools.probe()')
@@ -42,17 +60,19 @@ async function refresh(run){
       const page=dashboard()
       result.opened=!!page?.getClientRects().length
       page?.querySelector('[data-tab=settings]')?.click()
-      result.settings=!!page?.querySelector('input[data-pref=speed]')
-      page?.querySelector('header button')?.click()
+      result.settings=!!page?.querySelector('input[data-pref=enabled]')
+      page?.querySelector('[data-close]')?.click()
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.8.3' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.9.0' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }
   reportMount(page)
-  if(!page?.id||page.hidden)return
+  if(page.hidden)return
+  await sendHistory(run,page)
+  if(!page?.id||page.paused)return
   const id=page.id,file=locate(id)
   if(!file){
     if(page.revision)await run(`globalThis.__codexPowerTools.receive(${JSON.stringify(id)},null,null)`)
@@ -92,7 +112,12 @@ async function tick(){
   }finally{clearTimeout(timer);ws.close()}
 }
 let failures=0
+const managed=process.argv.includes('--managed')
+const generation=managed?read('launcher.enabled'):null
 do {
+  if(managed){
+    try{if(read('launcher.enabled')!==generation)break}catch{break}
+  }
   try{await tick();failures=0}
   catch(e){
     if(e.cause?.code==='ECONNREFUSED' || ++failures>15)break

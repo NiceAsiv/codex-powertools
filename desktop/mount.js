@@ -6,23 +6,74 @@ function mount({container,model}){
     root.innerHTML=`<style>${style}</style>
     <button type="button" class="chip context" aria-label="上下文窗口" aria-expanded="false"><span></span></button>
     <button type="button" class="chip speed" aria-label="会话统计" aria-expanded="false">${ico('gauge')}<span></span></button>
+    <button type="button" class="chip allowance" aria-label="剩余额度" hidden></button>
     <section popover="manual" role="dialog" aria-label="用量明细">
       <div class="head"><div class="title"></div><div class="tools">
         <button type="button" class="icon pin" aria-label="固定面板" title="固定面板">${ico('push-pin')}</button>
         <button type="button" class="icon close" aria-label="关闭" title="关闭">${ico('x')}</button>
       </div></div><div class="body"></div>
+      <div class="chat-tools">
+        <button data-outline title="对话目录">${ico('list-bullets')}目录</button>
+        <button data-id title="复制会话 ID">${ico('copy')}会话 ID</button>
+        <button data-resume title="复制 codex resume 命令">${ico('terminal-window')}续聊</button>
+        <button data-dashboard title="打开用量概览">${ico('chart-bar')}概览</button>
+      </div><div class="outline" hidden></div>
     </section>`
     container.append(host)
     const [context,speed]=root.querySelectorAll('.chip'), buttons=[context,speed]
     const panel=root.querySelector('section'),body=panel.querySelector('.body'),pin=root.querySelector('.pin')
+    const outline=panel.querySelector('.outline'),allowance=root.querySelector('.allowance')
+    allowance.onclick=e=>{e.preventDefault();e.stopPropagation();openDashboard('quota')}
+    panel.querySelector('[data-dashboard]').onclick=()=>openDashboard()
+    function chatCopy(el,text){
+      const before=el.innerHTML
+      el.disabled=true
+      void copyText(text,label=>{
+        el.textContent=label
+        setTimeout(()=>{el.innerHTML=before;el.disabled=false},1300)
+      })
+    }
+    panel.querySelector('[data-id]').onclick=e=>chatCopy(e.currentTarget,selected)
+    panel.querySelector('[data-resume]').onclick=e=>chatCopy(e.currentTarget,'codex resume '+selected)
+    panel.querySelector('[data-outline]').onclick=()=>{
+      if(!outline.hidden){outline.hidden=true;outline.replaceChildren();body.hidden=false;place();return}
+      pinned=true;render(true)
+      const scope=document.querySelector('[data-thread-user-message-navigation-content]')||document.querySelector('main')
+      const rail=[...document.querySelectorAll('button[data-thread-user-message-navigation-item-id]')]
+      const questions=rail.length?rail:[...scope?.querySelectorAll('[data-user-message-bubble],[data-message-author-role=user]')||[]]
+      const headings=[...scope?.querySelectorAll('h1,h2,h3')||[]].filter(h=>!h.closest('pre,[data-user-message-bubble]'))
+      const items=[...questions,...headings]
+      body.hidden=true;outline.hidden=false
+      outline.innerHTML=searchField('搜索提问或标题','outline')+'<div class="outline-rows"></div>'
+      const list=outline.lastElementChild
+      const labels=items.map((el,i)=>{
+        const name=(el.ariaLabel||el.title||el.textContent||'').trim().replace(/\s+/g,' ').slice(0,86)
+        return i<questions.length?`${i+1}  ${name||'提问'}`:name
+      })
+      const input=outline.querySelector('input')
+      input.oninput=()=>{
+        const filter=input.value.trim().toLowerCase()
+        list.innerHTML=labels.map((label,i)=>label.toLowerCase().includes(filter)?
+          `<button data-index="${i}">${ico(i<questions.length?'caret-right':'list-bullets')}${esc(label)}</button>`:'').join('')||'<small>暂无匹配的提问或标题</small>'
+      }
+      list.onclick=e=>{
+        const target=items[e.target.closest('button')?.dataset.index]
+        if(!target?.isConnected)return
+        close()
+        if(rail.includes(target))target.click()
+        else target.scrollIntoView({block:'center',behavior:prefs.follow?'smooth':'instant'})
+      }
+      input.oninput();panel.scrollTop=0;place();input.focus()
+    }
     const composer=container.closest('[data-codex-composer-root]')||container.parentElement
     const footer=container.closest('[data-composer-footer-responsive]')||composer
     const controller=new AbortController()
     const {signal}=controller
-    let active=-1,pinned=false,showTimer,timer,moveFrame
+    let active=-1,pinned=false,showTimer,timer,moveFrame,quotaTimer
     function cancelHover(){clearTimeout(timer);clearTimeout(showTimer)}
     function close(){
       cancelHover()
+      outline.hidden=true;outline.replaceChildren();body.hidden=false
       if(panel.matches(':popover-open'))panel.hidePopover()
       active=-1;pinned=false
       for(const b of buttons){b.classList.remove('on');b.setAttribute('aria-expanded','false')}
@@ -72,7 +123,7 @@ function mount({container,model}){
       const rgb=getComputedStyle(footer).color.match(/[\d.]+/g)?.slice(0,3).map(Number)
       host.toggleAttribute('dark',!!rgb&&rgb[0]+rgb[1]+rgb[2]>495)
       const signature=[width,model?.offsetWidth,context.hidden,speed.hidden,host.hidden,
-        context.textContent.length,speed.textContent.length,devicePixelRatio].join(':')
+        context.textContent.length,speed.textContent.length,prefs.style,allowance.hidden,allowance.childElementCount,devicePixelRatio].join(':')
       if(signature===measured&&(!separate||separate.isConnected)){later();return}
       measured=signature;latestWidth=width
       container.style.display='inline-flex'
@@ -101,6 +152,17 @@ function mount({container,model}){
       ring.style.transform='rotate(-90deg)'
       context.querySelector('svg')?.remove()
       context.prepend(ring)
+      context.classList.toggle('warn',prefs.warn&&p>=prefs.threshold)
+      host.toggleAttribute('gray',prefs.style==='gray')
+      host.toggleAttribute('symbols',prefs.style==='icons')
+      const windows=(detail.speed?.quota?.windows||[]).filter(usable).filter(w=>prefs.quota==='week'?w.min===10080:prefs.quota==='hour'?w.min===300:true).sort((a,b)=>b.used-a.used).slice(0,prefs.quota==='both'?2:1)
+      allowance.hidden=prefs.quota==='off'||!windows.length
+      clearTimeout(quotaTimer)
+      const reset=Math.min(...windows.filter(w=>w.reset).map(w=>w.reset))
+      if(!allowance.hidden&&Number.isFinite(reset))quotaTimer=setTimeout(display,Math.min(2147483647,Math.max(1,reset-Date.now())))
+      allowance.title=windows.map(w=>windowName(w.min)+'剩余 '+pct(100-w.used)).join(' · ')
+      allowance.setAttribute('aria-label',allowance.title||'剩余额度')
+      allowance.replaceChildren(...windows.map(w=>Ring({percent:100-w.used})))
       context.querySelector('span').textContent=pct(p)
       speed.querySelector('span').innerHTML=dec(s)+'<span class="unit"> tok/s</span>'
       context.setAttribute('aria-label','上下文窗口，已使用 '+pct(p))
@@ -143,7 +205,7 @@ function mount({container,model}){
     buttons.forEach((b,n)=>{
       b.onmouseenter=()=>{
         cancelHover()
-        if(!pinned)showTimer=setTimeout(()=>show(n),115)
+        if(!pinned&&prefs.hover)showTimer=setTimeout(()=>show(n),115)
       }
       b.onfocus=()=>{if(!pinned&&b.matches(':focus-visible'))show(n)}
       b.onclick=e=>{
@@ -181,9 +243,12 @@ function mount({container,model}){
     function display(){
       context.hidden=!prefs.context
       speed.hidden=!prefs.speed
-      host.hidden=!data || (!prefs.context&&!prefs.speed)
-      if(host.hidden)close()
-      chips();size()
+      chips()
+      panel.querySelector('[data-outline]').hidden=!prefs.outline
+      for(const el of panel.querySelectorAll('[data-id],[data-resume]'))el.hidden=!prefs.session
+      host.hidden=!prefs.enabled||!data||(!prefs.context&&!prefs.speed&&allowance.hidden)
+      if(host.hidden||buttons[active]?.hidden)close()
+      size()
       if(active>=0)render(true)
     }
     const view={close,display,showingContext:()=>active===0}
@@ -191,6 +256,7 @@ function mount({container,model}){
     display()
     return ()=>{
       views.delete(view)
+      clearTimeout(quotaTimer)
       controller.abort()
       resizer.disconnect();panelObserver.disconnect();theme.disconnect()
       cancelAnimationFrame(moveFrame);close();host.remove();separate?.remove()

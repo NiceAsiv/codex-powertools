@@ -1,47 +1,93 @@
-// Sidebar placement follows ui/panel.js in citizenll/codex-powertools (MIT).
-  const key='codex-powertools.display.v1'
-  let prefs={context:true,speed:true}
-  try{
-    const saved=JSON.parse(localStorage.getItem(key)||'{}')
-    prefs={context:saved.context!==false,speed:saved.speed!==false}
-  }catch{}
-  const views=new Set()
-  let entry,modal,tab='overview',drawn='',positionDashboard=()=>{}
-  function refreshDashboard(force=false){
-    if(!modal?.open)return
-    const d=data
-    const info=detail
-    const target=modal.querySelector('article')
-    const signature=tab==='settings'?'settings':JSON.stringify([tab,d?.key,info, prefs])
-    if(!force && signature===drawn)return
-    drawn=signature
-    const scroll=force?0:target.scrollTop
-    const keep=force?[]:[...target.querySelectorAll('details[open]')].map(el=>el.dataset.group)
-    const tabs={overview:'用量概览',context:'上下文明细',speed:'会话统计',settings:'显示设置'}
-    modal.querySelectorAll('nav button').forEach(b=>{
-      b.classList.toggle('selected',b.dataset.tab===tab)
-      b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false')
-    })
-    const heading=`<div class="spaced page-title"><b>${tabs[tab]}</b><small>${tab==='settings'?'仅保存在本机':d?'当前会话':'暂无记录'}</small></div>`
-    if(tab==='settings'){
-      target.innerHTML=heading+`<div class="card settings">${['context','speed'].map((name,i)=>`<label class="row"><span class="name">${ico(i?'gauge':'stack')}${i?'生成速度':'上下文占用'}</span><input type="checkbox" data-pref="${name}" ${prefs[name]?'checked':''}></label>`).join('')}</div>
-        <div class="card about"><div class="spaced"><b>Codex PowerTools</b><span class="sub">v0.8.3</span></div><p>把鼠标移到模型旁的数字上查看明细。单击固定，再按 Esc 收起。</p><p class="sub">速度按请求间隔估算。上下文分类使用本地分词器，合计以会话日志为准。</p></div>`
-    }else if(!d){
-      target.innerHTML=heading+`<div class="card about">${ico('info')}<b>等待本地会话用量</b><p>打开已有对话，或等模型完成一次请求。收到日志后这里会自动更新。</p></div>`
-    }else{
-      const context=tab!=='speed',speed=tab!=='context'
-      target.innerHTML=heading+`<div class="columns ${tab==='overview'?'both':''}">
-        ${context?`<div><div class="title">${ico('stack')}上下文窗口</div>${contextView(d,info.context,info.context===undefined)}</div>`:''}
-        ${speed?`<div><div class="title">${ico('chart-line')}生成表现</div>${speedView(d,info.speed,info.speed===undefined)}</div>`:''}
-      </div>`
-      if(speed)bindPlot(target,info.speed?.series||d.series)
-      if(context)requestBreakdown()
-
-      for(const el of target.querySelectorAll('details'))el.open=keep.includes(el.dataset.group)
-    }
-    target.scrollTop=scroll
+  let entry,modal,positionDashboard=()=>{},noticeTimer
+  function notice(message){
+    const status=modal?.querySelector('[role=status]')
+    if(!status)return
+    clearTimeout(noticeTimer)
+    status.textContent=message
+    noticeTimer=setTimeout(()=>status.textContent='',2300)
   }
-  function openDashboard(){
+  async function copyText(text,feedback=notice){
+    try{await navigator.clipboard.writeText(text);feedback('已复制')}catch{feedback('剪贴板不可用')}
+  }
+  function navigate(next){
+    clearTimeout(noticeTimer)
+    modal.querySelector('[role=status]').textContent=''
+    tab=next;query=model=session=result='';pageNo=0
+    if(!report&&next!=='settings')queueHistory()
+    paint(true)
+  }
+  function handleClick(e){
+    const b=e.target.closest('button')
+    if(!b)return
+    const d=b.dataset
+    if('close' in d)return modal.close()
+    if('refresh' in d){queueHistory();if(!report)paint();return}
+    if(d.tab||d.go)return navigate(d.tab||d.go)
+    if(d.heat)heat=d.heat
+    else if(d.projectMetric)projectMetric=d.projectMetric
+    else if(d.project){tab='events';query=d.project;model=session=result='';pageNo=0;return paint(true)}
+    else if('detail' in d)detailOpen=!detailOpen
+    else if(d.page){pageNo+=Number(d.page);return paint(true)}
+    else if(d.group){group=d.group;query='';return paint(true)}
+    else if(d.color){prefs.tint=d.color;savePrefs()}
+    else if(d.reset){
+      for(const [id,[g,defaultValue]] of Object.entries(options))if(g===d.reset)prefs[id]=defaultValue
+      savePrefs();notice('已恢复本组默认设置')
+    }else if(d.copy==='config')return copyText(JSON.stringify({version:1,display:prefs},null,2))
+    else if(d.copy==='error')return copyText(b.closest('tr').innerText.trim())
+    else if('import' in d){
+      const form=modal.querySelector('.import')
+      form.hidden=!form.hidden
+      if(!form.hidden)form.querySelector('textarea').focus()
+      return
+    }else if('apply' in d){
+      try{
+        const obj=JSON.parse(modal.querySelector('textarea').value)
+        if(obj.version!==1||typeof obj.display?.enabled!=='boolean')throw Error()
+        prefs=parseOptions(obj.display);savePrefs();notice('已应用配置')
+      }catch{return notice('请粘贴 PowerTools 导出的配置')}
+    }else return
+    paint()
+  }
+  function handleInput({target:el}){
+    if(el.dataset.find){
+      query=el.value;pageNo=0
+      if(el.dataset.find==='settings')modal.querySelector('[data-settings]').innerHTML=settingRows()
+      else modal.querySelector('[data-results]').innerHTML=eventRows()
+    }
+    if(el.type==='range'||el.type==='color'){
+      const id=el.dataset.pref
+      prefs[id]=el.type==='range'?el.valueAsNumber:el.value
+      if(el.type==='range')el.nextElementSibling.textContent=el.value+'%'
+      applyExtras(true)
+      for(const v of views)v.display()
+      const preview=modal.querySelector('[data-preview]')
+      if(preview)preview.innerHTML=previewOptions()
+    }
+  }
+  function handleChange({target:el}){
+    const id=el.dataset.pref
+    if(Object.hasOwn(options,id)){
+      prefs[id]=el.type==='checkbox'?el.checked:el.type==='range'?el.valueAsNumber:el.value
+      savePrefs()
+      const preview=modal.querySelector('[data-preview]')
+      if(preview)preview.innerHTML=previewOptions()
+      if(id==='tint')paint()
+      return
+    }
+    switch(el.dataset.filter){
+      case 'range':range=el.value;break
+      case 'from':from=el.value;break
+      case 'until':until=el.value;break
+      case 'model':model=el.value;break
+      case 'session':session=el.value;break
+      case 'result':result=el.value;break
+      default:return
+    }
+    pageNo=0
+    paint()
+  }
+  function openDashboard(firstTab='overview'){
     if(modal?.open){modal.close();return}
     for(const v of views)v.close()
     const box=modal=document.createElement('section')
@@ -54,24 +100,17 @@
     shell.style.cssText='display:block;position:fixed;inset:0;z-index:65;pointer-events:none'
     shadow.innerHTML=`<style>${style}</style>`
     shadow.append(box)
-    box.innerHTML=`
-    <header class="spaced"><div class="title">${ico('sliders-horizontal')}PowerTools</div>
-    <button type="button" class="icon" title="返回对话 (Esc)" aria-label="返回对话">${ico('x')}</button></header>
-    <main><nav>${[['overview','squares-four','用量概览'],['context','stack','上下文明细'],['speed','chart-line','会话统计'],['settings','gear-six','显示设置']].map(([id,name,label])=>`<button type="button" data-tab="${id}">${ico(name)}<span>${label}</span></button>`).join('')}</nav>
-    <article></article></main>`
-    for(const b of box.querySelectorAll('nav button')){b.title=b.textContent;b.setAttribute('aria-label',b.textContent)}
-    shadow.querySelector('header button').onclick=()=>box.close()
-    shadow.querySelector('nav').onclick=e=>{
-      const next=e.target.closest('[data-tab]')?.dataset.tab
-      if(next){tab=next;refreshDashboard(true)}
-    }
-    shadow.querySelector('article').onchange=e=>{
-      const prop=e.target.dataset.pref
-      if(!['context','speed'].includes(prop))return
-      prefs[prop]=e.target.checked
-      try{localStorage.setItem(key,JSON.stringify(prefs))}catch{}
-      for(const v of views)v.display()
-    }
+    box.innerHTML=`<header><div class="brand"><i>${ico('sliders-horizontal')}</i>PowerTools</div>
+      <nav aria-label="PowerTools">${Object.entries(tabs).map(([id,label])=>`<button type="button" data-tab="${id}">${label}</button>`).join('')}</nav>
+      <div class="actions">${button('刷新用量','arrow-clockwise','refresh')}${button('返回对话 (Esc)','x','close')}</div></header>
+      <article></article><div role="status"></div>`
+    box.onclick=handleClick
+    box.oninput=handleInput
+    box.onchange=handleChange
+    box.onsubmit=e=>{e.preventDefault();if(e.target.matches('[data-prices]'))savePrices(e.target)}
+    const refreshTimer=setInterval(()=>{
+      if(prefs.refresh&&!document.hidden&&!['settings','prices'].includes(tab))queueHistory()
+    },60000)
     const events=new AbortController(), {signal}=events
     const restore=document.activeElement
     let prev=''
@@ -83,7 +122,8 @@
       const bar=document.querySelector('[data-app-shell-titlebar-content],[data-app-shell-titlebar]')
       const top=Math.round(Math.max(0,Math.min(78,bar?.getBoundingClientRect().bottom || 40)))
       const c=getComputedStyle(entry||document.body).color.match(/[\d.]+/g)?.map(Number)
-      const dark=!!c&&c[0]+c[1]+c[2]>495
+      const dark=prefs.theme==='dark'||prefs.theme==='auto'&&!!c&&c[0]+c[1]+c[2]>495
+      shell.toggleAttribute('system',prefs.font==='system')
       const pos=[left,top,dark].join(':')
       if(pos!==prev){
         box.style.left=left+'px';box.style.top=top+'px'
@@ -94,7 +134,7 @@
       if(!box.open)return
       box.open=false; events.abort();observer.disconnect();shell.remove()
       entry?.removeAttribute('aria-current')
-      if(modal===box){modal=null;drawn='';positionDashboard=()=>{}}
+      if(modal===box){clearInterval(refreshTimer);clearTimeout(noticeTimer);reportId=0;report=null;modal=null;query='';positionDashboard=()=>{}}
       if(restore?.isConnected)restore.focus({preventScroll:true})
     }
     const observer=new ResizeObserver(positionDashboard)
@@ -103,17 +143,17 @@
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();box.close()}
     },{capture:true,signal})
     document.addEventListener('pointerdown',e=>{
-      if(!e.composedPath().includes(shell)&&!e.composedPath().includes(entry))box.close()
+      if(!e.composedPath().includes(shell)&&!e.composedPath().includes(entry)&&!e.composedPath().includes(quick))box.close()
     },{capture:true,signal})
     window.addEventListener('resize',positionDashboard,{signal})
     window.addEventListener('popstate',()=>box.close(),{signal})
     document.body.append(shell)
-    tab='overview'
+    group='general';range=prefs.range;detailOpen=false;heat=projectMetric='total'
     box.open=true
     entry?.setAttribute('aria-current','page')
     positionDashboard()
-    refreshDashboard(true)
-    box.querySelector('nav button').focus({preventScroll:true})
+    navigate(prefs.enabled?firstTab:'settings')
+    box.querySelector('nav .selected').focus({preventScroll:true})
   }
   function ensureEntry(){
     if(entry?.isConnected){positionDashboard();return}

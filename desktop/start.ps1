@@ -144,7 +144,7 @@ function Start-PTDesktop {
   }until($port -or [datetime]::UtcNow -gt $deadline)
   if(!$port){Write-PTState 'port-unavailable';return}
   Write-PTState 'connected'
-  & $runtime "$PSScriptRoot\main.mjs" $port
+  & $runtime "$PSScriptRoot\main.mjs" $port --managed
   if($LASTEXITCODE){throw 'PowerTools runtime stopped'}
   Write-PTState 'idle'
 }
@@ -152,7 +152,9 @@ if($MyInvocation.InvocationName -eq '.'){return}
 if($Check){Start-PTDesktop;return}
 $mutex=New-Object Threading.Mutex($false,'Local\CodexPowerTools.Native')
 try{
-  try{$locked=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$locked=$true}
+  # On upgrade, allow the previous managed worker to see the new launcher generation.
+  $waitMs=if($ResumeOwner){8000}else{0}
+  try{$locked=$mutex.WaitOne($waitMs)}catch [Threading.AbandonedMutexException]{$locked=$true}
   if($locked){Start-PTDesktop}
 }catch{
   Write-PTState 'startup-error'

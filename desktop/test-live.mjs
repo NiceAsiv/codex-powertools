@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import {desktopPages} from './backend/targets.mjs'
 const port=Number(process.argv[2]),mode=process.argv[3]
 assert(Number.isInteger(port)&&port>0&&port<65536)
-assert(['check','panel','probe'].includes(mode))
+assert(['check','panel','probe','history'].includes(mode))
 const list=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(4000)})).json()
 const targets=desktopPages(list)
 assert(targets.length,'No Codex desktop page')
-function inspect(panel,layout){
+async function inspect(panel,layout,history){
   const q=s=>document.querySelector(s)
   const visible=e=>{
     const r=e?.getBoundingClientRect()
@@ -37,6 +37,10 @@ function inspect(panel,layout){
       actions:right.map(rect),beforeActions,separate,numbers:[numberShown(btn),numberShown(speed)],unit:visible(speed?.querySelector('.unit'))}
   }
   const result={version:pt?.version||null,hidden:document.hidden,
+    nextToPlugins:!!entry?.previousElementSibling?.matches('[data-sidebar-destination="builtin:skills"],[data-sidebar-destination="builtin:plugins"]'),
+    pluginsVisible:visible(entry?.previousElementSibling),
+    turnKeyAvailable:[...document.querySelectorAll('[data-content-search-turn-key]')].some(el=>/[a-f\d]{8}-(?:[a-f\d]{4}-){3}([a-f\d]{12})/i.test(el.dataset.contentSearchTurnKey)),
+    available:['[data-thread-user-message-navigation-content]','[data-thread-user-message-navigation-item-id]','[data-thread-user-message-navigation-content] [data-user-message-bubble]','[data-app-action-sidebar-thread-id]','[data-app-shell-titlebar-content],[data-app-shell-main-titlebar]','[data-codex-composer-root] :is([data-composer-surface-variant],[data-composer-surface])','[data-codex-composer-root] :is([data-composer-navigation-target="stop"],button[aria-label^="停止"],button[aria-label^="Stop "])','[data-turn-key]','[data-content-search-turn-key]','[data-content-search-turn-key] [data-user-message-bubble]','[data-content-search-turn-key] [data-content-search-unit-key]'].map(s=>!!q(s)),
     nativeNav:!!q('[data-sidebar-nav-list]'),historyNav:!!q('nav[aria-label="聊天历史记录"],nav[aria-label="Chat history"],aside.app-shell-left-panel nav'),
     model:!!q('[data-composer-navigation-target="reasoning"]'),thread:!!q('[data-app-action-sidebar-thread-active=true],[data-above-composer-conversation-id]'),
     nativeFooter:!!q('[data-composer-footer-responsive]'),composerRoot:!!q('[data-codex-composer-root]'),
@@ -45,16 +49,33 @@ function inspect(panel,layout){
     slotVisible:visible(area),contextVisible:numberShown(btn),percent:!!btn&&/\d+(\.\d+)?%/.test(btn.textContent),
     speedVisible:numberShown(speed),beforeActions,separate,unit:visible(speed?.querySelector('.unit')),loaded:!!pt?.probe?.().revision,
     revisionTime:Number(pt?.probe?.().revision?.split(':')[0])||0}
-  // Only activate our own transient panel, once. Restore the original view synchronously.
-  if(panel&&!document.hidden&&result.entryVisible&&pt&&!dashboard()&&!document.querySelector('dialog[open]')){
+  // Only use our own temporary panel. Leave another already-open panel alone.
+  if(panel&&!document.hidden&&entry&&pt&&!dashboard()&&!document.querySelector('dialog[open]')){
+    let opened
     try{
       entry.click()
-      const page=dashboard()
+      const page=opened=dashboard()
       result.open=visible(page)
       result.tabs=page?.querySelectorAll('nav [data-tab]').length
+      if(history){
+        for(let n=0;n<75&&dashboard()===page&&pt.probe().report;n++)await new Promise(ok=>setTimeout(ok,200))
+        if(dashboard()!==page)return result
+        result.history=page.querySelectorAll('.tiles .tile').length===3&&page.querySelectorAll('.heat i').length===336
+        result.fits=page.querySelector('article').scrollWidth<=page.querySelector('article').clientWidth+2
+        page.querySelector('[data-tab=events]')?.click()
+        result.requests=!!page.querySelector('.events tbody td')
+        const filter=page.querySelector('[data-filter=result]')
+        if(filter){
+          filter.value='usage'
+          filter.dispatchEvent(new Event('change',{bubbles:true}))
+          result.filtered=!!page.querySelector('.events tbody td.good')
+        }
+        page.querySelector('[data-tab=quota]')?.click()
+        result.quota=!!page.querySelector('.budget')
+      }
       page?.querySelector('[data-tab="settings"]')?.click()
-      result.settings=!!page?.querySelector('input[data-pref=speed]')
-    }finally{dashboard()?.querySelector('header button')?.click();result.closed=!dashboard()}
+      result.settings=!!page?.querySelector('input[data-pref=enabled]')
+    }finally{if(opened&&dashboard()===opened)opened.querySelector('[data-close]')?.click();result.closed=!dashboard()}
   }
   return result
 }
@@ -63,9 +84,9 @@ for(const tab of targets){
   const ws=new WebSocket('ws://127.0.0.1:'+port+'/devtools/page/'+tab.id)
   try{
     const report=await new Promise((ok,fail)=>{
-      const timer=setTimeout(()=>fail(Error('No response')),8000);timer.unref()
+      const timer=setTimeout(()=>fail(Error('No response')),22000);timer.unref()
       ws.onerror=()=>fail(Error('Codex not reachable'))
-      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+(mode==='panel')+','+(process.argv.includes('--layout'))+')',returnByValue:true}}))
+      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+')',returnByValue:true,awaitPromise:true}}))
       ws.onmessage=e=>{
         const msg=JSON.parse(e.data)
         if(msg.id!==1)return
@@ -75,9 +96,11 @@ for(const tab of targets){
       }
     })
     console.log(JSON.stringify(report))
-    if(report.entries===1&&report.entryVisible&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
+    if(report.entries===1&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
       report.speedVisible&&(report.beforeActions||report.separate)
-      &&(mode!=='panel'||(report.open&&report.settings&&report.tabs===4&&report.closed)))passed=true
+      &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
+      &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered)
+      &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}
 }
 if(mode!=='probe'&&!passed)process.exitCode=1

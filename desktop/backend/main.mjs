@@ -24,8 +24,10 @@ export function locate(id,day) {
 }
 export function stats(file){
   const seen=new Set(), running=new Set(), series=[]
+  const rounds=[]
+  let round
   let calls=0,errors=0,retries=0,steps=0,turns=0,compact=0,tools=0,elapsed=0,out=0,peak=null
-  let start=0,busy=0,priorTools=0,model,total,last,ttft,window=0,usage,legacyTotal=0,modern=false
+  let quota,start=0,busy=0,priorTools=0,model,total,last,ttft,window=0,usage,legacyTotal=0,modern=false
   function toolTime(t){return tools+(busy?Math.max(0,t-busy):0)}
   function finish(t){tools=toolTime(t);running.clear();busy=0}
   for(const x of sessionLines(file)){
@@ -42,6 +44,7 @@ export function stats(file){
       if(p.type?.endsWith('call_output') && running.delete(p.call_id) && !running.size) finish(t)
     }
     if(x.type==='event_msg'){
+      if(p.quota)quota=p.quota
       if(p.model_context_window>0) window=p.model_context_window
       if(p.type==='token_count' && p.latest?.total_tokens>0){
         usage=p.latest
@@ -52,16 +55,32 @@ export function stats(file){
       }
       if(p.type==='error') errors++
       if(['retry','automatic_retry'].includes(p.type)) retries++
-      if(p.type==='task_started'){finish(t);turns++;start=t;priorTools=tools}
+      if(p.type==='task_started'){
+        finish(t);turns++;start=t;priorTools=tools
+        round=p.turn?{key:p.turn,start:t,input:0,output:0,cached:0,requests:0}:null
+      }
       if(['task_complete','turn_aborted'].includes(p.type)){
         finish(t);start=0
-        if(p.type==='task_complete') ttft=p.time_to_first_token_ms
+        if(p.type==='task_complete'){
+          ttft=p.time_to_first_token_ms
+          if(round&&(!p.turn||round.key===p.turn)){
+            round.duration=p.duration??Math.max(0,t-round.start)
+            rounds.push(round)
+          }
+        }
+        round=null
       }
     }
     if(x.type==='token_usage_record')modern=true
     if(!p.usage||(p.response_id&&seen.has(p.response_id))) continue
     if(p.response_id)seen.add(p.response_id)
     model=p.model||model;total=p.thread_token_usage;last=usage=p.usage;steps++
+    if(round){
+      round.input+=last.input_tokens||0
+      round.output+=last.output_tokens||0
+      round.cached+=last.cached_input_tokens||0
+      round.requests++
+    }
     const ms=start?t-start-(toolTime(t)-priorTools):0
     const speed=ms>=100 && ms<3600000 && last.output_tokens>0?last.output_tokens*1000/ms:null
     if(speed!=null){elapsed+=ms;out+=last.output_tokens;peak=Math.max(peak||0,speed)}
@@ -69,7 +88,7 @@ export function stats(file){
     start=t;priorTools=toolTime(t)
   }
   if(!last || !window) return null
-  return {window,usage,model:typeof model==='string'?model.slice(0,96):'',last:last.total_tokens,
+  return {window,usage,quota,rounds:rounds.slice(-250),model:typeof model==='string'?model.slice(0,96):'',last:last.total_tokens,
     total:total?.total_tokens,output:total?.output_tokens,thought:total?.reasoning_output_tokens,
     turns,compact,tools,elapsed,ttft,steps,calls,errors,retries,avg:elapsed?out*1000/elapsed:null,peak,series:series.slice(-14)}
 }

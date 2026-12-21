@@ -25,6 +25,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       for(const v of views)v.close()
       selected=current;data=null;detail={};want=false;update()
     }
+    applyExtras()
     const button=first('[data-composer-navigation-target="reasoning"]') ||
       [...document.querySelectorAll('[data-composer-footer-responsive] button')].find(b=>visible(b) && /GPT|模型|model|Astra/i.test(b.innerText+' '+b.ariaLabel))
     const footer=button?.closest('[data-composer-footer-responsive]')
@@ -76,10 +77,10 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   const interval=setInterval(()=>{if(!document.hidden)sync()},650)
   sync()
   return {
-    version:'0.8.3',uiRevision:3,receive,
-    probe(){sync();return {id:selected,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}},
+    version:'0.9.0',uiRevision:4,receive,history:receiveHistory,
+    probe(){sync();return {id:selected,report:reportId,paused:!prefs.enabled,revision:data?.key,need:want,hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}},
     dispose(){
-      clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove()
+      clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
       for(const f of faces)document.fonts.delete(f)
     }
   }

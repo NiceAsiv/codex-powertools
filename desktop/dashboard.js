@@ -1,0 +1,282 @@
+const tabs={overview:'概览',events:'请求事件',errors:'错误事件',quota:'额度',prices:'价格',settings:'设置'}
+  const colors=['#4988de','#dda137','#37a681','#956ed1','#d57979','#60aaba','#747f99']
+  const metrics={total:'Token',count:'请求',cost:'费用'}
+  const rateKey='codex-powertools.prices.v1'
+  const priceKeys=['input','output','cached','written']
+  const prices=new Map()
+  for(const [m,p] of Object.entries(stored(rateKey)??{})){
+    if(Array.isArray(p)&&p.length===4&&p.every(x=>x===null||num(x)&&x<=1e7))prices.set(m,p)
+  }
+  const pad=n=>String(n).padStart(2,'0')
+  const localDay=d=>[d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')
+  function stamp(t,full=false){
+    const d=new Date(t)
+    return localDay(d).slice(full?0:5).replaceAll('-','/')+' '+pad(d.getHours())+':'+pad(d.getMinutes())+(full?':'+pad(d.getSeconds()):'')
+  }
+  const money=n=>!num(n)?'—':n>0&&n<.0001?'< $0.0001':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:n<1?4:2})
+  const amount=n=>!num(n)?'—':prefs.unit==='exact'?exact(n):prefs.unit==='zh'?
+    (n>=1e8?(n/1e8).toFixed(2)+' 亿':n>=1e4?(n/1e4).toFixed(2)+' 万':exact(n)):n>=1e9?(n/1e9).toFixed(2)+'B':tiny(n).replace('k','K')
+  const value=(k,n)=>k==='cost'?money(n):k==='count'?exact(n):amount(n)
+  const empty=(title,hint='')=>`<div class="sheet blank">${ico('chart-bar')}<b>${title}</b>${hint?`<small>${hint}</small>`:''}</div>`
+  const line=(title,extra='')=>`<div class="line"><b>${title}</b>${extra}</div>`
+  const block=(title,body,extra='',cls='')=>`<section class="sheet box ${cls}">${line(title,extra)}${body}</section>`
+  const table=(labels,rows,cls='')=>`<div class="sheet scroll-x"><table class="${cls}"><thead><tr>${labels.map(t=>`<th>${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+  const button=(name,icon,action)=>`<button class="icon" type="button" aria-label="${name}" title="${name}" data-${action}>${ico(icon)}</button>`
+  const ratio=(a,b)=>b>0&&num(a)?100*a/b:null
+  const windowName=min=>min===10080?'周限额':min%60===0?min/60+' 小时限额':min+' 分钟限额'
+  const usable=w=>!!w&&(!w.reset||w.reset>Date.now())
+  const weekly=()=>report?.quota?.windows.find(w=>w.min===10080&&w.reset&&usable(w)&&w.reset-604800000<=Date.now())
+  const today=new Date()
+  let tab='overview',group='general',range='week',from=localDay(new Date(+today-6*864e5)),until=localDay(today)
+  let reportId=0,report=null,failed=false,query='',model='',session='',result='',pageNo=0,heat='total',projectMetric='total',detailOpen=false
+  function bounds(){
+    const end=Date.now(),d=new Date(end)
+    const day=(delta=0)=>+new Date(d.getFullYear(),d.getMonth(),d.getDate()+delta)
+    switch(range){
+      case 'cycle':return [weekly()?.reset-604800000,end]
+      case 'today':return [day(),end]
+      case 'day':return [end-864e5,end]
+      case 'yesterday':return [day(-1),day()-1]
+      case 'week':return [day(-((d.getDay()+6)%7)),end]
+      case 'month':return [+new Date(d.getFullYear(),d.getMonth(),1),end]
+      case 'recent':return [day(-29),end]
+      case 'custom':{
+        const last=new Date(until+'T00:00:00')
+        return [Date.parse(from+'T00:00:00'),Math.min(end,last.setDate(last.getDate()+1)-1)]
+      }
+      default:return [report.rows.at(-1)?.t??end,end]
+    }
+  }
+  function rangeBar(){
+    const choices={...periods}
+    if(!weekly())delete choices.cycle
+    if(!selected)delete choices.current
+    if(!choices[range])range='week'
+    const [a,b]=bounds()
+    const dates=range==='custom'?`<input aria-label="起始日期" data-filter="from" type="date" value="${from}"><span>至</span><input aria-label="结束日期" data-filter="until" type="date" value="${until}">`:''
+    const text=!(b>=a)?'请选择有效日期':stamp(a)+' – '+(range==='yesterday'||range==='custom'?stamp(b):'现在')
+    return `<div class="actions period"><select aria-label="时间范围" data-filter="range">${choice(choices,range)}</select>${dates}<small>${text}${range==='cycle'?' · '+stamp(weekly().reset)+' 重置':''}</small></div>`
+  }
+  function charge(r){
+    const rate=prices.get(r.model)
+    if(!rate||r.kind||!num(r.cached)||r.input<r.cached+(r.written??0))return null
+    const counts=[r.input-r.cached-(r.written??0),r.output,r.cached,r.written??0]
+    if(counts.some((n,i)=>n>0&&rate[i]===null))return null
+    return counts.reduce((v,n,i)=>v+n*(rate[i]??0),0)/1e6
+  }
+  function filterRows(){
+    const [a,b]=bounds()
+    return report.rows.filter(r=>{
+      const s=report.sessions[r.s]
+      return r.t>=a&&r.t<=b&&(prefs.cli||!s.cli)&&(range!=='current'||s.current)
+    })
+  }
+  function summarize(rows){
+    let count=0,error=0,retry=0,input=0,output=0,cached=0,known=0,priced=0,total=0,cost=0,elapsed=0,out=0,peak=null,ttft=0,first=0
+    for(const r of rows){
+      if(r.kind){if(r.kind==='retry')retry++;else error++;continue}
+      count++;input+=r.input;output+=r.output;total+=r.total
+      if(num(r.cached)){cached+=r.cached;known+=r.input}
+      if(num(r.cost)){cost+=r.cost;priced++}
+      if(r.ms&&r.output){out+=r.output;elapsed+=r.ms;peak=Math.max(peak||0,r.output*1000/r.ms)}
+      if(num(r.ttft)){ttft+=r.ttft;first++}
+    }
+    return {count,error,retry,input,output,cached,hit:ratio(cached,known),priced,total,cost:priced?cost:null,peak,avg:elapsed?1000*out/elapsed:null,first:first?ttft/first:null,ok:ratio(count,count+error)}
+  }
+  function grouped(rows,key){
+    const map=new Map()
+    for(const r of rows){
+      const k=key(r)
+      if(!map.has(k))map.set(k,[])
+      map.get(k).push(r)
+    }
+    return Array.from(map,([name,list])=>({name,list,...summarize(list)})).sort((a,b)=>b.total-a.total)
+  }
+  function bins(rows,n,span){
+    const [start,end]=span,step=Math.max(1,(end-start+1)/n)
+    const groups=Array.from({length:n},()=>[])
+    for(const r of rows)groups[Math.max(0,Math.min(n-1,Math.floor((r.t-start)/step)))].push(r)
+    return groups.map((list,i)=>({time:start+i*step,...summarize(list)}))
+  }
+  function spark(list,k){
+    const top=Math.max(1e-9,...list.map(r=>r[k]||0))
+    const points=list.map((r,i)=>[i*300/(list.length-1),38-(r[k]||0)/top*34].join(',')).join(' ')
+    return `<svg class="spark" aria-hidden="true" viewBox="0 0 300 42" preserveAspectRatio="none"><polygon points="0,42 ${points} 300,42" fill="currentColor" opacity=".08"/><polyline points="${points}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" vector-effect="non-scaling-stroke" fill="none"/></svg>`
+  }
+  function summaryCards(rows,s,span){
+    const series=bins(rows,36,span)
+    const tile=(title,name,k,detail)=>`<div class="sheet tile"><div class="line"><span>${title}</span><i>${ico(name)}</i></div><strong title="${k==='cost'?money(s.cost):exact(s[k])}">${value(k,s[k])}</strong><div class="sub">${detail}</div>${k==='cost'&&!s.priced?'<button class="text-btn" data-go="prices">设置单价 '+ico('arrow-right')+'</button>':spark(series,k)}</div>`
+    return `<div class="tiles">${tile('请求次数','arrows-left-right','count',`<span class="good">${exact(s.count)} 条用量</span>　<span class="${s.error?'bad':''}">${s.error} 错误</span><br>${s.retry} 次重试`)}
+      ${tile('累计 Token','stack','total',`${amount(s.input)} 输入 / ${amount(s.output)} 输出<br>缓存命中 <b class="good">${pct(s.hit)}</b> · ${amount(s.cached)}`)}
+      ${tile('估算费用','receipt','cost',`${s.priced?'单次均价 '+money(s.cost/s.priced):'暂无匹配的模型单价'}<br>已定价 ${exact(s.priced)} / ${exact(s.count)} 次请求`)}</div>`
+  }
+  function squares(list,k,health=false){
+    const max=Math.max(1e-12,...list.map(v=>v[k]||0))
+    return list.map(v=>{
+      const ratio=health?v.ok==null?0:1:(v[k]||0)/max
+      const color=health?(v.ok===100?'var(--green)':v.ok>0?'var(--warn)':'var(--red)'):'var(--blue)'
+      const info=health?`${v.count} 条用量 · ${v.error} 错误`:metrics[k]+' '+value(k,v[k])
+      return `<i title="${stamp(v.time)} · ${info}" style="${ratio?`background:color-mix(in srgb,${color} ${Math.round(26+74*Math.sqrt(ratio))}%,var(--cell))`:''}"></i>`
+    }).join('')
+  }
+  function heatmap(rows,span){
+    const items=bins(rows,7*48,span)
+    const labels=[0,12,24,36,47].map(i=>`<span>${stamp(items[i*7].time).slice(span[1]-span[0]<864e5?6:0,span[1]-span[0]<864e5?11:5)}</span>`).join('')
+    return block('用量热力图',heat==='cost'&&!rows.some(r=>num(r.cost))?empty('尚未定价','在「价格」里填写单价后可查看费用分布。'):
+      `<div class="heat">${squares(items,heat)}</div><div class="axis">${labels}</div>`,segments(metrics,heat,'heat'))
+  }
+  function distribution(list,k,title){
+    const top=list.filter(v=>v[k]>0).sort((a,b)=>b[k]-a[k])
+    if(!top.length)return block(title,`<div class="blank">${ico('chart-donut')}${k==='cost'?'<button data-go="prices" class="text-btn">设置模型单价</button>':'暂无数据'}</div>`)
+    const sum=top.reduce((s,v)=>s+v[k],0)
+    if(top.length>6)top.splice(5,Infinity,{name:'其他', [k]:top.slice(5).reduce((s,v)=>s+v[k],0)})
+    let offset=0
+    const arcs=top.map((v,i)=>{
+      const len=100*v[k]/sum
+      const svg=`<circle cx="55" cy="55" r="48" pathLength="100" fill="none" stroke="${colors[i]}" stroke-width="9" stroke-dasharray="${len} ${100-len}" stroke-dashoffset="${-offset}"/>`
+      offset+=len
+      return svg
+    }).join('')
+    return block(title,`<div class="distribution"><div class="donut"><svg viewBox="0 0 110 110">${arcs}</svg><b>${value(k,sum)}</b><small>${k==='cost'?'USD':metrics[k]}</small></div><div class="parts">${top.map((v,i)=>`<div><i style="background:${colors[i]}"></i><span title="${esc(v.name)}">${esc(v.name)}</span><b>${value(k,v[k])}</b><small>${pct(ratio(v[k],sum))}</small></div>`).join('')}</div></div>`)
+  }
+  function overview(){
+    const bar=rangeBar()
+    const rows=filterRows(),s=summarize(rows),span=bounds()
+    const shortcut=selected?`<button class="pill" data-detail aria-expanded="${detailOpen}">${ico('pulse')}当前会话${ico('caret-down')}</button>`:''
+    const head=`<div class="line filters">${bar}${shortcut}</div>${detailOpen?'<div data-current></div>':''}`
+    if(!rows.length)return head+empty('这个时间段没有用量','试试切换到「最近 30 天」或「全部时间」。')
+    const models=grouped(rows,r=>r.model),projects=grouped(rows,r=>report.sessions[r.s].project)
+    const health=block('模型健康时间线',`<div class="tracks">${models.map(v=>`<div class="track"><span title="${esc(v.name)}">${esc(v.name)}</span><div class="strip">${squares(bins(v.list,30,span),'ok',true)}</div><b>${pct(v.ok)}</b></div>`).join('')}</div>`,`<small>${pct(s.ok)} · 按已记录事件估算</small>`)
+    const project=block('项目用量统计',`<div class="tracks">${projects.sort((a,b)=>b[projectMetric]-a[projectMetric]).map(v=>`<div class="project"><div class="line"><button class="text-btn" data-project="${esc(v.name)}">${ico('folder')}${esc(v.name)}</button><span>${value(projectMetric,v[projectMetric])}　<small>${pct(ratio(v[projectMetric],s[projectMetric]))}</small></span></div><div class="strip">${squares(bins(v.list,30,span),projectMetric)}</div></div>`).join('')}</div>`,segments(metrics,projectMetric,'project-metric'))
+    const modelTable=table(['模型','请求次数','Token','缓存命中','估算费用','平均首字','均速','峰值'],models.map(v=>`<tr><td>${esc(v.name)}</td><td>${exact(v.count)}</td><td>${amount(v.total)}</td><td>${pct(v.hit)}</td><td>${money(v.cost)}</td><td>${ms(v.first)}</td><td>${dec(v.avg)}</td><td>${dec(v.peak)}</td></tr>`).join(''))
+    return head+summaryCards(rows,s,span)+heatmap(rows,span)+health+`<div class="pair">${distribution(models,'total','Token 分布')}${distribution(models,'cost','费用分布')}</div>`+project+
+      line('模型数据','<small>速度单位为 tok/s</small>')+modelTable+
+      '<small class="note">每条去重的用量记录计为一次请求。错误只统计本地日志明确记录的事件。金额按当前单价估算，未定价项不计入。项目按工作目录末级名称合并。</small>'
+  }
+
+  const sessionLabel=s=>(s.current?'当前会话 · ':'')+s.project+' · '+s.label
+  function eventsPage(){
+    const filters=rangeBar()
+    const drop=(name,label,items,v)=>`<select aria-label="${label}" data-filter="${name}"><option value="">${label}</option>${choice(items,v)}</select>`
+    const models=Object.fromEntries([...new Set(report.rows.map(r=>r.model))].sort().map(m=>[m,m]))
+    const sessions=Object.fromEntries(report.sessions.map(s=>[s.label,sessionLabel(s)]))
+    if(!Object.hasOwn(models,model))model=''
+    if(!Object.hasOwn(sessions,session))session=''
+    return filters+`<div class="actions filters">${searchField('搜索模型、项目或事件','events',query)}${drop('model','全部模型',models,model)}${drop('session','全部会话',sessions,session)}${tab==='events'?drop('result','全部结果',{usage:'用量记录',error:'错误',retry:'重试'},result):''}</div><div data-results>${eventRows()}</div>`
+  }
+  function eventRows(){
+    const errors=tab==='errors',q=query.toLowerCase().trim()
+    const rows=filterRows().filter(r=>{
+      const s=report.sessions[r.s]
+      return (!errors||r.kind)&&(!model||r.model===model)&&(!session||s.label===session)&&(!result||(r.kind||'usage')===result)
+        &&(!q||[r.model,sessionLabel(s),stamp(r.t,true),r.reason].join(' ').toLowerCase().includes(q))
+    })
+    const n=rows.length,pages=Math.ceil(n/40)
+    pageNo=Math.min(pageNo,Math.max(0,pages-1))
+    if(!n)return empty(errors?'没有匹配的错误事件':'没有匹配的请求事件',errors?'仅显示本地日志中的错误与重试。':'试试其他时间段或清除筛选。')
+    const titles=errors?['时间','模型 / 会话','错误类型','']:['时间','模型 / 会话','结果','速度 / 首字','输入','缓存读取','命中率','输出','费用']
+    return table(titles,rows.slice(pageNo*40,pageNo*40+40).map(r=>{
+      const s=report.sessions[r.s]
+      const first=`<td>${stamp(r.t,true)}</td><td title="${esc(sessionLabel(s))}">${esc(r.model)}<small>${esc(sessionLabel(s))}</small></td>`
+      const label=r.kind==='retry'?'重试':r.kind?'错误':'已记录'
+      const speed=r.ms&&r.output?dec(r.output*1000/r.ms)+' tok/s':'—'
+      const rest=errors?`<td>${esc(r.reason)}</td><td>${button('复制错误摘要','copy','copy="error"')}</td>`:
+        `<td class="${r.kind?'bad':'good'}">${label}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(r.cached)}</td><td>${pct(ratio(r.cached,r.input))}</td><td>${amount(r.output)}</td><td>${money(r.cost)}</td>`
+      return `<tr>${first}${rest}</tr>`
+    }).join(''),'events')+`<div class="line pager"><small>共 ${exact(n)} 条 · ${errors?'已隐藏原始错误文本':'首字耗时仅在每轮第一条记录显示'}</small><div class="actions"><button class="icon" data-page="-1" aria-label="上一页" ${pageNo?'':'disabled'}>${ico('caret-left')}</button>${pageNo+1} / ${pages}<button class="icon" data-page="1" aria-label="下一页" ${pageNo+1>=pages?'disabled':''}>${ico('caret-right')}</button></div></div>`
+  }
+  function quotaPage(){
+    const q=report.quota
+    if(!q)return empty('暂无额度快照','等待 Codex 返回额度信息。不会向账号服务发起查询。')
+    return `<div class="line sheet plan"><b>订阅方案</b><span class="tag">${ico('check-circle')}${esc(q.plan||'未上报')}</span></div>`+
+      line('Codex 额度',`<small>${report.currentQuota?'当前会话':'本机最近记录'} · ${stamp(q.t,true)}</small>`)+
+      `<div class="pair">${q.windows.map(w=>{
+        const left=100-w.used,valid=usable(w)
+        const start=w.reset-w.min*60000
+        const canEstimate=valid&&start>0&&start<=q.t
+        const s=canEstimate?summarize(report.rows.filter(r=>r.t>=start&&r.t<=q.t&&(prefs.cli||!report.sessions[r.s].cli))):null
+        return block(windowName(w.min),`<strong>${valid?pct(left):'已过期'}</strong><div class="bar"><i style="width:${valid?left:0}%"></i></div>
+        <div class="line"><small>${valid?'已用 '+pct(w.used):'等待新记录'}</small><small>${w.reset?stamp(w.reset)+' 重置':'未返回重置时间'}</small></div>
+        ${s?`<div class="quota-meta">${ico('stack')}同期本机用量 ${amount(s.total)} Token　${money(s.cost)}</div>`:''}`,`<span class="sub">剩余</span>`,'budget')
+      }).join('')}</div><small class="note">只列出 Codex 上报的窗口。同期用量按本机日志汇总，可能包含其他账号。过期快照不推算新余额。</small>`
+  }
+  function pricePage(){
+    const models=[...new Set([...report.rows.map(r=>r.model),...prices.keys()])].sort()
+    if(!models.length)return empty('暂无模型记录')
+    return line('每百万 Token 单价','<small>USD · 仅保存在本机</small>')+
+      `<form data-prices>${table(['模型','输入','输出','缓存读取','缓存写入'],models.map((m,i)=>`<tr><td>${esc(m)}</td>${priceKeys.map((k,j)=>`<td><input type="number" aria-label="${esc(m)} ${k}" min="0" max="10000000" step="any" data-rate="${esc(m)}" data-column="${j}" value="${prices.get(m)?.[j]??''}" placeholder="—"></td>`).join('')}</tr>`).join(''),'rates')}
+      <div class="line filters"><small>留空表示未定价，免费项填 0。保存后按当前单价重新估算历史用量。</small><button class="primary" type="submit">保存单价</button></div></form>
+      <small class="note">缓存读取和写入从输入中扣除后分别计价。缺少所需单价的请求不参与费用合计。估算不含订阅、阶梯价格或折扣。</small>`
+  }
+  function savePrices(form){
+    const next=new Map()
+    for(const el of form.querySelectorAll('[data-rate]')){
+      const m=el.dataset.rate
+      if(!el.value)continue
+      if(!next.has(m))next.set(m,[null,null,null,null])
+      next.get(m)[+el.dataset.column]=el.valueAsNumber
+    }
+    try{localStorage.setItem(rateKey,JSON.stringify(Object.fromEntries(next)))}catch{return notice('未能保存单价')}
+    prices.clear()
+    next.forEach((v,k)=>prices.set(k,v))
+    for(const r of report.rows)r.cost=charge(r)
+    notice('单价已保存')
+  }
+  function queueHistory(){
+    if(!prefs.enabled||reportId)return
+    failed=false
+    reportId=Date.now()
+    modal?.querySelector('[data-refresh]')?.setAttribute('aria-busy','true')
+  }
+  function receiveHistory(id,payload){
+    if(id!==reportId||!modal?.open||!prefs.enabled||!id)return
+    reportId=0
+    modal.querySelector('[data-refresh]')?.removeAttribute('aria-busy')
+    failed=!payload
+    if(payload){
+      report=payload
+      for(const row of report.rows)row.cost=charge(row)
+    }
+    if(tab!=='settings'&&(tab!=='prices'||!modal.querySelector('form')))paint()
+    if(failed)notice('读取失败，请刷新重试')
+  }
+  function renderCurrent(){
+    const target=modal?.querySelector('[data-current]')
+    if(!target)return
+    if(!data){target.innerHTML=empty('等待本地会话用量');return}
+    const keep=[...target.querySelectorAll('details[open]')].map(el=>el.dataset.group)
+    target.innerHTML=`<div class="pair">${block('上下文窗口',contextView(data,detail.context,detail.context===undefined))}${block('会话统计',speedView(data,detail.speed,false))}</div>`
+    bindPlot(target,detail.speed?.series||data.series)
+    for(const el of target.querySelectorAll('details'))el.open=keep.includes(el.dataset.group)
+    requestBreakdown()
+  }
+  function paint(reset=false){
+    if(!modal?.open)return
+    const target=modal.querySelector('article')
+    const scroll=reset?0:target.scrollTop
+    const active=modal.getRootNode().activeElement
+    const find=active?.dataset.find,caret=find?active.selectionStart:0
+    for(const b of modal.querySelectorAll('nav button')){
+      b.classList.toggle('selected',b.dataset.tab===tab)
+      b.setAttribute('aria-current',b.dataset.tab===tab?'page':'false')
+    }
+    const refresh=modal.querySelector('[data-refresh]')
+    refresh.disabled=tab==='settings'||tab==='prices'||!prefs.enabled
+    refresh.title=report?'刷新用量 · '+stamp(report.at,true):'刷新用量'
+    let html
+    if(tab==='settings')html=settingsPage()
+    else if(!prefs.enabled)html=empty('PowerTools 已暂停','在设置里重新启用即可。')
+    else if(!report)html=empty(failed?'无法读取本机日志':'正在汇总本机用量',failed?'请刷新重试':'首次打开需要几秒钟')
+    else {
+      const note=[report.unreadable?report.unreadable+' 份日志未能读取':'',report.omitted?'仅显示最近 60,000 条记录':''].filter(Boolean).join(' · ')
+      html=(note?`<small class="bad">${note}</small>`:'')+({overview,events:eventsPage,errors:eventsPage,quota:quotaPage,prices:pricePage})[tab]()
+    }
+    target.innerHTML=`<div class="content">${html}</div>`
+    renderCurrent()
+    if(find){
+      const field=target.querySelector('[data-find]')
+      field?.focus({preventScroll:true});field?.setSelectionRange(caret,caret)
+    }
+    target.scrollTop=scroll
+  }
+  function refreshDashboard(){if(modal?.open&&tab==='overview'&&detailOpen)renderCurrent()}
