@@ -9,11 +9,32 @@ using System.Threading;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
+// Only classify a process that appeared after monitoring began. The click
+// opening the app usually lands just BEFORE process creation. Reject input
+// after that instant too, not just events after our first timer observation.
+static class ColdStart {
+    [StructLayout(LayoutKind.Sequential)]
+    struct InputInfo { public uint size, tick; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref InputInfo info);
+    public static bool Eligible(DateTime born, DateTime after, DateTime now, uint idle) {
+        var age=(now-born).TotalMilliseconds;
+        return born>after && age>=0 && age<=12000 && idle<0x80000000 && idle+16>=age;
+    }
+    public static uint Capture(DateTime born, DateTime after) {
+        var info=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
+        if(!GetLastInputInfo(ref info))return 0;
+        uint idle=unchecked((uint)Environment.TickCount-info.tick);
+        return Eligible(born,after,DateTime.UtcNow,idle)?info.tick:0;
+    }
+}
+
 sealed class PowerTools : ApplicationContext {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly NotifyIcon icon = new NotifyIcon();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     readonly DateTime started = DateTime.UtcNow;
+    DateTime watchAfter;
+    bool activationPending;
     readonly string name;
     readonly Icon image;
     Process observed, launcher;
@@ -23,6 +44,7 @@ sealed class PowerTools : ApplicationContext {
     string FileIn(string file) { return Path.Combine(root, file); }
     bool LoginEnabled { get {return File.Exists(FileIn("launch-at-login.enabled"));} }
     bool ResolveLogin { get {return File.Exists(FileIn("login-conflict.enabled"));} }
+    bool WatchNew { get {return File.Exists(FileIn("new-window.enabled"));} }
     bool Active {get {return observed!=null && !observed.HasExited;}}
     bool Busy {get {return launcher!=null && !launcher.HasExited;}}
     void Status(string s) {
@@ -33,7 +55,7 @@ sealed class PowerTools : ApplicationContext {
         SyncPanel();
     }
     void SyncPanel() {
-        if(menu!=null)menu.Refresh(state,reopen,Active||Busy,state=="PowerTools 已加载",Busy,!paused,LoginEnabled,ResolveLogin);
+        if(menu!=null)menu.Refresh(state,reopen,Active||Busy,state=="PowerTools 已加载",Busy,!paused,LoginEnabled,ResolveLogin,WatchNew);
     }
     void ShowPanel() {
         try {
@@ -49,6 +71,12 @@ sealed class PowerTools : ApplicationContext {
         try {
             switch(action) {
             case "exit": ExitThread();return;
+            case "watchNew":
+                if(paused)break;
+                string watchFile=FileIn("new-window.enabled");
+                if(WatchNew)File.Delete(watchFile);else File.WriteAllText(watchFile,"1");
+                watchAfter=DateTime.UtcNow;
+                break;
             case "login":
                 string flag=FileIn("launch-at-login.enabled");
                 if(LoginEnabled){
@@ -63,6 +91,7 @@ sealed class PowerTools : ApplicationContext {
                 break;
             case "folder": Process.Start("explorer.exe","\""+root.TrimEnd('\\')+"\"");return;
             case "auto":
+                watchAfter=DateTime.UtcNow;
                 paused=!paused;
                 if(paused) {
                     File.WriteAllText(FileIn("paused"),"1");
@@ -97,6 +126,7 @@ sealed class PowerTools : ApplicationContext {
         }
     }
     PowerTools(string[] args) {
+        watchAfter=started;
         name = File.ReadAllText(FileIn("app.name")).Trim();
         if (name != "ChatGPT" && name != "Codex") throw new InvalidDataException();
         paused=File.Exists(FileIn("paused"));
@@ -129,9 +159,15 @@ sealed class PowerTools : ApplicationContext {
         };
         timer.Start();
     }
-    void ResumeExisting(Process p) {
+    void ResumeExisting(Process p,bool discovered=false) {
+        var born=p.StartTime.ToUniversalTime();
+        uint input=discovered && WatchNew ? ColdStart.Capture(born,watchAfter) : 0;
+        string flags="-ResumeOwner "+p.Id+" -Born "+born.Ticks.ToString(CultureInfo.InvariantCulture);
+        if(input!=0)using(var self=Process.GetCurrentProcess()){
+            flags+=" -WatchOwner "+self.Id+" -InputTick "+input.ToString(CultureInfo.InvariantCulture);
+        }
         observed=p;
-        Launch("-ResumeOwner "+p.Id+" -Born "+p.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture));
+        Launch(flags);
     }
     void CancelWait() {
         reopen = false;
@@ -152,6 +188,8 @@ sealed class PowerTools : ApplicationContext {
         var ps = Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         var args = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File \"" +
             FileIn("start.ps1") + "\" " + flags;
+        activationPending=!flags.StartsWith("-ResumeOwner ") || flags.Contains(" -WatchOwner ");
+        File.WriteAllText(FileIn("launcher.status"),"checking");
         launcher = Process.Start(new ProcessStartInfo(ps,args) {
             WorkingDirectory=root, UseShellExecute=false, CreateNoWindow=true, WindowStyle=ProcessWindowStyle.Hidden
         });
@@ -165,24 +203,33 @@ sealed class PowerTools : ApplicationContext {
                 if (reopen) return;
                 // An explicit Store launch has no observed process until the
                 // worker verifies both the endpoint and its actual owner.
-                if (observed==null && (result=="connected" || result=="composer-ready" || result=="sidebar-ready") &&
+                if ((!Active || activationPending) && (result=="connected" || result=="waiting-for-sidebar" || result=="composer-ready" || result=="sidebar-ready") &&
                     File.Exists(FileIn("attached.pid"))) {
                     int id;
                     if (int.TryParse(File.ReadAllText(FileIn("attached.pid")).Trim(),out id)) {
                         try {
                             var p=Process.GetProcessById(id);
-                            if (IsCodex(p)) observed=p; else p.Dispose();
+                            if (IsCodex(p)) {
+                                if(observed!=null)observed.Dispose();
+                                observed=p;
+                                activationPending=false;
+                            } else p.Dispose();
                         } catch (ArgumentException) {}
                     }
                 }
                 if (result == "connected" || result == "waiting-for-sidebar") Status("等待 Codex 侧栏");
                 if (result == "login-wait") Status("正在处理登录启动冲突");
+                if (result == "cold-wait") Status("正在切换新开的窗口");
                 if (result == "composer-ready") Status("输入框已连接");
                 if (result == "sidebar-ready") Status("PowerTools 已加载");
                 return;
             }
             launcher.Dispose();
             launcher = null;
+            // Never attempt a second restart on an unconfirmed Store activation.
+            if(activationPending && result!="not-enhanced" && result!="cancelled" && result!="idle")
+                watchAfter=DateTime.UtcNow.AddSeconds(10);
+            activationPending=false;
             if (reopen && Active) return;
             if (result == "idle") Status("等待新窗口");
             else if (result == "not-enhanced") Status("已保留原版窗口");
@@ -207,7 +254,7 @@ sealed class PowerTools : ApplicationContext {
         foreach (var p in Process.GetProcessesByName(name)) {
             try {
                 if (observed != null || p.MainWindowHandle == IntPtr.Zero || !IsCodex(p)) continue;
-                ResumeExisting(p);
+                ResumeExisting(p,true);
             } catch (InvalidOperationException) { }
               catch (System.ComponentModel.Win32Exception) { }
             finally { if (p != observed) p.Dispose(); }
@@ -229,13 +276,20 @@ sealed class PowerTools : ApplicationContext {
         SetProcessDPIAware();
         if(args.Length==1 && args[0]=="--preview"){
             try{
+            var now=DateTime.UtcNow;
+            var born=now.AddSeconds(-1);
+            var after=now.AddHours(-1);
+            if(!ColdStart.Eligible(born,after,now,1000) || ColdStart.Eligible(born,after,now,500) ||
+               ColdStart.Eligible(born,now,now,1200) || ColdStart.Eligible(born,after,now.AddSeconds(12),15000) ||
+               ColdStart.Eligible(born,after,now,uint.MaxValue))
+                throw new InvalidOperationException("Unexpected cold start decision");
             foreach(bool dark in new bool[]{false,true}){
                 var commands=new System.Collections.Generic.List<string>();
                 var preview=new PanelUI.Flyout(delegate(string action){commands.Add(action);},dark);
-                preview.Refresh(dark?"PowerTools 已加载":"等待 Codex 退出",!dark,true,dark,dark,true,dark,dark);
+                preview.Refresh(dark?"PowerTools 已加载":"等待 Codex 退出",!dark,true,dark,dark,true,dark,dark,dark);
                 preview.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-dark.png":"tray-light.png"));
                 preview.CheckMenu();
-                if(string.Join(",",commands)!=(dark?"auto,login,conflict,arm,show":"auto,login,cancel"))throw new InvalidOperationException("Unexpected tray commands: "+string.Join(",",commands));
+                if(string.Join(",",commands)!=(dark?"auto,watchNew,login,conflict,arm,show":"auto,watchNew,login,cancel"))throw new InvalidOperationException("Unexpected tray commands: "+string.Join(",",commands));
                 preview.Close();
             }
             }catch(Exception failure){

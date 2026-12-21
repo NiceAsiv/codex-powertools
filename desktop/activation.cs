@@ -41,6 +41,18 @@ public static class LoginCheck {
     delegate bool Callback(IntPtr window, IntPtr unused);
     [DllImport("user32.dll")] static extern bool EnumWindows(Callback cb, IntPtr data);
 
+    static bool NoExtraWindows(int id, IntPtr allowed) {
+        return EnumWindows(delegate(IntPtr w,IntPtr unused) {
+            uint owner;
+            GetWindowThreadProcessId(w,out owner);
+            return owner!=id || !IsWindowVisible(w) || (w==allowed && IsWindowEnabled(w));
+        },IntPtr.Zero);
+    }
+    public static bool SameInput(int id, IntPtr allowed, uint tick) {
+        if(tick==0 || !NoExtraWindows(id,allowed)) return false;
+        var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
+        return GetLastInputInfo(ref sample) && sample.tick==tick;
+    }
     public static bool Untouched(int id, IntPtr allowed, long born) {
         uint shellId;
         if (GetWindowThreadProcessId(GetShellWindow(),out shellId)==0) return false;
@@ -48,11 +60,7 @@ public static class LoginCheck {
             var since=(born-shell.StartTime.ToUniversalTime().Ticks)/TimeSpan.TicksPerMillisecond;
             if(shell.ProcessName!="explorer" || since < 0 || since > 90000) return false;
         }
-        if (!EnumWindows(delegate(IntPtr w,IntPtr unused) {
-            uint owner;
-            GetWindowThreadProcessId(w,out owner);
-            return owner!=id || !IsWindowVisible(w) || (w==allowed && IsWindowEnabled(w));
-        },IntPtr.Zero))return false;
+        if (!NoExtraWindows(id,allowed))return false;
         var sample=new InputInfo{size=(uint)Marshal.SizeOf(typeof(InputInfo))};
         if (!GetLastInputInfo(ref sample))return false;
         long age=(DateTime.UtcNow.Ticks-born)/TimeSpan.TicksPerMillisecond;

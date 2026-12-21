@@ -21,5 +21,6 @@ if(Test-Path -LiteralPath $ptLink){
 if(Test-Path -LiteralPath "$ptRoot\launcher.enabled"){Remove-Item -LiteralPath "$ptRoot\launcher.enabled"}
 if(Test-Path -LiteralPath "$ptRoot\launch-at-login.enabled"){Remove-Item -LiteralPath "$ptRoot\launch-at-login.enabled"}
 if(Test-Path -LiteralPath "$ptRoot\login-conflict.enabled"){Remove-Item -LiteralPath "$ptRoot\login-conflict.enabled"}
+if(Test-Path -LiteralPath "$ptRoot\new-window.enabled"){Remove-Item -LiteralPath "$ptRoot\new-window.enabled"}
 if(Test-Path -LiteralPath "$ptRoot\force-on-timeout.enabled"){Remove-Item -LiteralPath "$ptRoot\force-on-timeout.enabled"}
 Write-Output "已关闭 PowerTools 的自动启动。完全退出 Codex 后，可删除 $ptRoot 。"

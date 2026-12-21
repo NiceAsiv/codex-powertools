@@ -1,5 +1,6 @@
 # Installer for the standalone desktop variant, based on the upstream installer.
-param([switch]$EnableTray,[switch]$LaunchAtLogin,[switch]$ResolveLoginConflict)
+param([switch]$EnableTray,[switch]$LaunchAtLogin,[switch]$ResolveLoginConflict,[switch]$TakeOverNewWindows)
+if($TakeOverNewWindows){$EnableTray=$true}
 if($ResolveLoginConflict){$LaunchAtLogin=$true}
 if($LaunchAtLogin){$EnableTray=$true}
 $ErrorActionPreference='Stop'
@@ -63,6 +64,9 @@ if($EnableTray){
   }
   if($ResolveLoginConflict){
     Set-Content -LiteralPath "$ptRoot\login-conflict.enabled" -Value 1 -Encoding ASCII
+  }
+  if($TakeOverNewWindows){
+    Set-Content -LiteralPath "$ptRoot\new-window.enabled" -Value 1 -Encoding ASCII
   }
   if(Test-Path -LiteralPath $ptLink){
     $oldLink=(New-Object -ComObject WScript.Shell).CreateShortcut($ptLink)
