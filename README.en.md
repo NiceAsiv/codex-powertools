@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-[简体中文](README.md) · English　|　[Download v0.10.10 for Windows](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip) · [SHA-256](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip.sha256) · [Release notes](https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.10.10) · [User guide in Chinese](desktop/README.md)
+[简体中文](README.md) · English　|　[Windows installer](https://github.com/NiceAsiv/codex-powertools/releases/latest) · [User guide in Chinese](desktop/README.md) · [Changelog](CHANGELOG.md)
 
 Codex PowerTools shows context usage and reply speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, model, and source.
 
@@ -14,18 +14,28 @@ This community-maintained project supports the Microsoft Store edition of Codex 
 
 ## Installation and upgrades
 
-1. Download the Windows ZIP and the matching `.sha256` file above. Run `Get-FileHash .\Codex-PowerTools-v0.10.10-Windows.zip -Algorithm SHA256` in PowerShell and compare the hash with the first field in the checksum file.
-2. If the hashes match, extract the entire archive. Open PowerShell in the extracted folder and run this command to install PowerTools with the tray helper.
+1. Open the [latest stable release](https://github.com/NiceAsiv/codex-powertools/releases/latest) and download the Windows x64 file ending in `-Setup.exe`. No extraction or PowerShell session is required.
+2. Double-click the installer, choose whether the tray helper should start at sign-in, and select **Install**. It installs for the current user. If the tray helper is running, quit PowerTools from the tray and select **Retry**. Codex can stay open.
+3. If **PowerTools** is missing from the sidebar, choose **Reopen once after quitting** from the tray, save your work and press **Ctrl+Q**. The helper reopens the same Store app.
+
+<img src="desktop/setup-en.png" alt="Windows installer and sign-in option" width="484">
+
+The installer is unsigned. Download it from this repository’s Releases and use the matching `.sha256` file to check its digest. If you opt out of starting at sign-in, double-click `PowerTools.Tray.exe` in `%LOCALAPPDATA%\CodexPowerTools` to start the helper manually.
+
+**Existing users** can select **Settings → System → Check for updates**. For a compatible update, download it, close the panel, and let PowerTools apply it when sessions are idle. Automatic installation is off by default. Use the installer for v0.10.7 or earlier, or when the updater calls for a manual installation.
+
+<details>
+<summary>ZIP installation and on-demand use</summary>
+
+The updater also uses the `-Windows.zip` archive. Verify the SHA-256 digest against its matching `.sha256` file and extract the entire archive. Run this command from the extracted folder to enable the tray helper.
 
 ```powershell
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 ```
 
-3. If a standard window is already running, choose **Reopen once after quitting** from the tray, save your work, and press **Ctrl+Q**. The helper reopens the same Store app. Select **PowerTools** in the sidebar.
+For on-demand use, double-click `install.cmd` in the extracted folder. This path invokes Windows PowerShell. After fully quitting Codex, run `powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1"`.
 
-**Existing users** can select **Settings → System → Check for updates**. For a compatible update, download it, close the panel, and let PowerTools apply it when sessions are idle. Automatic installation is off by default. Follow the installation steps above for v0.10.7 or earlier, or when the updater calls for a manual installation.
-
-For on-demand use without a login helper, run `install.cmd` instead. After fully quitting the client, run `powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1"`.
+</details>
 
 ## Composer indicators
 
@@ -146,9 +156,15 @@ npm run build:desktop
 powershell.exe -NoProfile -File .\desktop\dist\install.ps1 -EnableTray
 ```
 
-Run `npm run test:desktop` to test analytics, locale switching, and responsive layouts. Browser tests require Chrome. The model tests use a real challenge generator and simulated CLI responses and scores. They issue no model requests. Run `.\scripts\package.ps1` to generate the Windows ZIP, SHA-256 digest, and release notes in `dist`.
+Run `npm run test:desktop` to test analytics, locale switching, and responsive layouts. Browser tests require Chrome. The model tests use a real challenge generator and simulated CLI responses and scores. They issue no model requests. Run `.\scripts\package.ps1` to generate the Windows installer, update ZIP, both SHA-256 digests, and release notes in `dist`.
 
 Run `npm run docs:desktop` to regenerate the overview, integrity, event, pricing, settings, and popover screenshots with synthetic data in an offline Chrome session.
+
+### Publishing a Windows release
+
+Create and push a new tag on a published commit, for example `git tag v0.10.11` followed by `git push origin v0.10.11`. The tag sets the version in the installer, tray, and dashboard. Add a matching section to `CHANGELOG.md` for custom notes. Otherwise GitHub generates them.
+
+The [workflow](https://github.com/NiceAsiv/codex-powertools/actions/workflows/release.yml) runs tests, verifies the downloaded artifacts, then publishes the release. Tags with a suffix such as `-rc.1` create prereleases. Use `vX.Y.Z-dry-run.N` to exercise packaging and verification without publishing. Manual runs and pushes to `main` only build and test. Enable workflows on the Actions tab when using a new fork.
 
 ## Attribution
 

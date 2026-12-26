@@ -77,3 +77,7 @@ $hash=(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $out.FullName 'notes.md'),$notes,[Text.UTF8Encoding]::new($false))
 Write-Output "$hash  $filename"
 
+# Keep the original ZIP layout for installed updaters. The GUI installer is
+# a separate release asset and embeds this exact archive.
+& "$PSScriptRoot\setup.ps1"
+

@@ -1,6 +1,6 @@
 # Codex PowerTools
 
-简体中文 · [English](README.en.md)　|　[下载 v0.10.10 · Windows ZIP](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip) · [SHA-256](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip.sha256) · [发布说明](https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.10.10) · [使用手册](desktop/README.md)
+简体中文 · [English](README.en.md)　|　[下载 Windows 安装器](https://github.com/NiceAsiv/codex-powertools/releases/latest) · [使用手册](desktop/README.md) · [更新日志](CHANGELOG.md)
 
 Codex PowerTools 在 Windows 版 Codex 的输入框旁显示当前会话的上下文占用和正文生成速度。打开侧栏的 **PowerTools**，可按时间、项目、模型和来源查看本机用量、缓存命中率与估算费用。
 
@@ -14,16 +14,28 @@ Codex PowerTools 在 Windows 版 Codex 的输入框旁显示当前会话的上�
 
 ## 安装与升级
 
-1. 下载上方的 Windows ZIP 和同名 `.sha256` 文件。在 PowerShell 中运行 `Get-FileHash .\Codex-PowerTools-v0.10.10-Windows.zip -Algorithm SHA256`，与校验文件中的第一列比对。
-2. 一致后完整解压。在解压目录打开 PowerShell，运行下面的命令安装并启用托盘助手。
+1. 打开[最新稳定版](https://github.com/NiceAsiv/codex-powertools/releases/latest)，选择文件名以 `-Setup.exe` 结尾的 Windows x64 安装器。无需解压或打开 PowerShell。
+2. 双击文件，确认是否在登录 Windows 时启动托盘助手，再点**安装**。安装器只写入当前用户的目录。若助手已在运行，先从托盘退出 PowerTools，再点**重试**。Codex 可以保持打开。
+3. 若侧栏还没有 **PowerTools**，在托盘菜单选择「下次退出后重开一次」，保存工作后按 **Ctrl+Q**。助手会重新打开同一个商店版客户端。
+
+<img src="desktop/setup-zh.png" alt="Windows 安装器与登录启动选项" width="484">
+
+安装器目前未签名。请从本仓库的 Releases 下载，按需对照同名 `.sha256` 文件核验。取消登录启动后，可从 `%LOCALAPPDATA%\CodexPowerTools` 双击 `PowerTools.Tray.exe` 手动打开助手。
+
+**已有用户**可在「设置 → 系统与维护 → 检查更新」获取兼容更新。选择「下载并热更新」后，关闭面板并等待会话空闲。自动热更新默认关闭。使用 v0.10.7 或更早版本，或面板提示手动安装时，请使用上方安装器。
+
+<details>
+<summary>ZIP 安装与按需启动</summary>
+
+ZIP 同时供热更新程序使用。下载 `-Windows.zip` 和同名 `.sha256` 文件，核对 SHA-256 后完整解压。在解压目录运行以下命令可启用托盘助手。
 
 ```powershell
 powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 ```
 
-3. 如果已有普通窗口，选择托盘中的「下次退出后重开一次」，保存工作后按 **Ctrl+Q**。助手会重新打开同一个商店版客户端，左侧导航中会出现 **PowerTools**。按需启动与卸载见[使用手册](desktop/README.md#安装)。
+仅按需使用时，可在解压目录双击 `install.cmd`。这条路径会调用 Windows PowerShell。启动和卸载步骤见[使用手册](desktop/README.md#安装)。
 
-**已有用户**可在「设置 → 系统与维护 → 检查更新」获取新版。兼容版本可选择「下载并热更新」，关闭面板后等会话空闲即可。自动热更新默认关闭。使用 v0.10.7 或更早版本，或面板提示需要手动安装时，请按上面的步骤升级。
+</details>
 
 ## 输入框与浮窗
 
@@ -147,9 +159,15 @@ npm run build:desktop
 powershell.exe -NoProfile -File .\desktop\dist\install.ps1 -EnableTray
 ```
 
-运行 `npm run test:desktop` 验证统计逻辑、语言切换和不同缩放比例下的布局，浏览器测试需要 Chrome。检测测试使用真实题目生成器、模拟 CLI 和评分结果，不发送模型请求。`.\scripts\package.ps1` 在 `dist` 生成安装包、校验值和版本说明。
+运行 `npm run test:desktop` 验证统计逻辑、语言切换和不同缩放比例下的布局，浏览器测试需要 Chrome。检测测试使用真实题目生成器、模拟 CLI 和评分结果，不发送模型请求。`.\scripts\package.ps1` 在 `dist` 生成 Windows 安装器、热更新 ZIP、两份 SHA-256 校验文件和版本说明。
 
 运行 `npm run docs:desktop` 可在离线 Chrome 中用模拟数据重新生成概览、统计完整性、事件、价格、设置和指标浮窗截图。
+
+### 发布 Windows 版本
+
+在已推送的提交上创建并推送新标签，例如 `git tag v0.10.11`、`git push origin v0.10.11`。标签决定安装包、托盘和界面的版本。可提前在 `CHANGELOG.md` 中添加同名小节，缺省时由 GitHub 生成发布说明。
+
+[构建工作流](https://github.com/NiceAsiv/codex-powertools/actions/workflows/release.yml)通过测试并校验下载的构建产物后发布。以 `-rc.1` 等结尾的标签创建预发布版。使用 `vX.Y.Z-dry-run.N` 可演练打包和校验，跳过发布。手动运行和推送 `main` 只构建测试。首次在 fork 使用时，请先在 Actions 页启用工作流。
 
 ## 来源与许可
 
