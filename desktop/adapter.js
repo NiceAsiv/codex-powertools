@@ -103,7 +103,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       if(modal&&editing)return false
       return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group,settings:settingsState()}
     },
-    version:'0.10.10',uiRevision:20,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
+    version:'__PT_VERSION__',uiRevision:20,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()

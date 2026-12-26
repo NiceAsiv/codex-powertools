@@ -1,16 +1,18 @@
 # The Windows release ships only the standalone desktop variant.
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot)
-$version=(Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
-if($version -notmatch '^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$'){throw 'Invalid release version'}
+node desktop/build.mjs
+if($LASTEXITCODE){throw 'Desktop build failed'}
+$version=(Get-Content -LiteralPath desktop/dist/package.json -Raw | ConvertFrom-Json).version
 $tag="v$version"
 if($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne $tag){throw 'Version mismatch'}
 $sections=(Get-Content -LiteralPath CHANGELOG.md -Raw -Encoding UTF8) -split '(?m)^## '
-$notes=$sections[1].Trim()
-if($notes.Split()[0] -cne $tag){throw 'Missing changelog'}
+$notes=$sections | Where-Object { $_.Trim().Split()[0] -ceq $tag } | Select-Object -First 1
+if($notes){$notes=$notes.Trim()}else{
+  # No handwritten section for this tag. Let the publish job append GitHub release notes.
+  $notes="Codex PowerTools $tag for Windows"
+}
 
-node desktop/build.mjs
-if($LASTEXITCODE){throw 'Desktop build failed'}
 node desktop/test-log.mjs
 if($LASTEXITCODE){throw 'Desktop usage tests failed'}
 node desktop/test-history.mjs

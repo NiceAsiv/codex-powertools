@@ -530,7 +530,7 @@ try {
      })
      // Exercise the same dispose/mount path as a live upgrade. The idle gate
      // normally blocks a draft, but a late keystroke must still survive.
-     const oldSource=fs.readFileSync('dist/renderer.js','utf8').replace(/version:'[\d.]+',uiRevision:/,"version:'0.0.0',uiRevision:")
+     const oldSource=fs.readFileSync('dist/renderer.js','utf8').replace(/version:'[^']+',uiRevision:/,"version:'0.0.0',uiRevision:")
      await run(`globalThis.__codexPowerTools=${oldSource}(${fs.readFileSync('dist/fonts.json','utf8')});void 0`)
      assert.equal(await view.evaluate(()=>globalThis.__codexPowerTools.version),'0.0.0')
      await view.evaluate(()=>{globalThis.previousEntry=document.querySelector('[data-powertools-entry]')})
