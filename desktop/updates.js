@@ -49,7 +49,7 @@
   }
   function updateProbe(){
     const waiting=releaseInfo.state==='waiting'
-    const busy=!waiting||!!modal||[...views].some(v=>v.showing())||
+    const busy=!waiting||!!modal||priceDrafts.size>0||[...views].some(v=>v.showing())||
       !!document.querySelector('[data-composer-navigation-target="stop"],[data-codex-composer-root] button[aria-label^="停止"],[data-codex-composer-root] button[aria-label^="Stop "],[role="alertdialog"],dialog[open]')||
       [...document.querySelectorAll('[data-codex-composer-root] [contenteditable=true],[data-codex-composer-root] textarea')]
         .some(el=>(el.value||el.textContent||'').trim()||el.querySelector('img,[data-mention]'))

@@ -47,11 +47,12 @@ const assets=${JSON.stringify(fonts)};
 const demo={id:document.querySelector('main').dataset.aboveComposerConversationId}
 const rates=[95.2,63,150,138,115,62,180,150,74,120,62,70,177,146.3]
 const hits=[93,90,95,93,92,89,93,94,94,91,96,93,93,94.9]
-const series=rates.map((speed,i)=>({speed,cache:hits[i],tokens:1020+i*50}))
+const replies=rates.map((speed,i)=>({speed,cache:hits[i],tokens:380+i*20,model:'gpt-5.4'}))
+const series=rates.map((speed,i)=>({speed:speed*.5,cache:hits[i],tokens:1600}))
 let stamp=1700000000000
 const sample={status:'ok',session_id:demo.id,events:rates.map((s,i)=>({t:new Date(stamp+=Math.round(1600000/s)).toISOString(),turn_id:'test',input_tokens:81605,cached_input_tokens:77443,output_tokens:1600,reasoning_output_tokens:820,total_tokens:83205,context_window:258400,turn_output_tokens:i*1600}))}
 const groups=[['消息',71600,[['用户消息',6300],['助手消息',21200],['工具返回',44100]]],['系统提示',3300,[['基础指令',2900],['运行环境',400]]],['系统工具',4110,[['工具说明',4110]]],['子智能体',1260],['技能',1720],['插件',1215]]
-const details={context:{total:83205,categories:groups.map(([label,tokens,list])=>({label,tokens,children:(list||[]).map(([label,tokens])=>({label,tokens}))}))},speed:{last:83205,series,model:'gpt-5.4',steps:42,turns:3,avg:141,peak:209.1,total:2613728,elapsed:779000,tools:168000,ttft:3400,output:29651,thought:11640,calls:19,compact:0,errors:0,retries:0}}
+const details={context:{total:83205,categories:groups.map(([label,tokens,list])=>({label,tokens,children:(list||[]).map(([label,tokens])=>({label,tokens}))}))},speed:{last:83205,series,body:{series:replies,count:26,avg:119,peak:209.1,p95:180},model:'gpt-5.4',steps:42,turns:26,avg:70.5,peak:104.5,total:2613728,elapsed:779000,tools:168000,ttft:3400,output:29651,thought:11640,calls:19,compact:0,errors:0,retries:0}}
 // Synthetic prices and history are scoped to the demo. No access to the user's preferences.
 const memory=new Map([
   ['codex-powertools.display.v1',JSON.stringify({range:'cycle'})],
@@ -71,10 +72,15 @@ function historySample(){
   }
   Object.assign(rows[0],{cached:0,alert:'缓存清空',previousHit:93.2})
   for(let i=1;i<=2;i++)rows.push({kind:i===1?'error':'retry',reason:i===1?'请求超时':'自动重试',s:0,t:now-10*i*hour,model:'gpt-5.4'})
+  rows.push({kind:'tool',reason:'命令失败',exit:2,s:0,t:now-2*hour,model:'gpt-5.4'},
+    {kind:'connection',reason:'连接中断',s:0,t:now-4*hour,model:'gpt-5.4'})
   const sessions=['Compass','Orbit','Atlas','Compass','Orbit'].map((project,i)=>({
     project,label:'demo-0'+i,current:!i,source:['desktop','desktop','cli','agent','review'][i],cli:i===2
   }))
-  return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,quotas:{desktop:snapshot},currentQuota:true,sessions}
+  const outcomes=[['turn',true,86],['turn',false,1],['tool',true,217],['tool',false,1]].map(([kind,ok,count])=>({kind,ok,count,t:now-2*hour,s:0,model:'gpt-5.4'}))
+  const integrity={files:5,compressed:2,large:7,largeRecovered:7,duplicates:4,skipped:0,malformed:0,anomalies:0,excludedTiming:0}
+  return {at:now,rows:rows.sort((a,b)=>b.t-a.t),quota:snapshot,quotas:{desktop:snapshot},currentQuota:true,sessions,
+    pending:0,unreadable:0,networkAvailable:true,integrity,outcomes}
 }
 const priceSample=${read('assets/openai-prices.json')}
 let holdDemo=false

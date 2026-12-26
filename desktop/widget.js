@@ -13,6 +13,9 @@
   // Keep the public bridge stable across language changes. Only PowerTools
   // owns these views. Never replace text in Codex, project names or messages.
   let current,disposed=false
+  // An unfinished rate belongs to the window, independent of view and language.
+  const priceDrafts=new Map()
+  let priceTier='standard',priceBand='short'
   function changeLanguage(){
     if(disposed)return
     const next=resolveLocale(current?current.language():preference())
@@ -80,13 +83,15 @@
     const items=x.children||[]
     const dot=prefs.popoverCharts?`<i class="dot" style="--c:${x.color}"></i>`:''
     const row=`<span class="name">${dot}<span class="key">${esc(x.label)}</span>${items.length?ico('caret-right'):''}</span>
-      <span class="q" title="${exact(x.tokens)} Token">${tiny(x.tokens)}</span><span class="num">${pct(total>0?100*x.tokens/total:null)}</span>`
+      <span class="q" title="${exact(x.tokens)} Token">${tiny(x.tokens)}</span><span class="num">${pct(num(x.tokens)&&total>0?100*x.tokens/total:null)}</span>`
     if(!items.length)return '<div class="slice">'+row+'</div>'
     return `<details data-group="${esc(x.id??i)}"><summary>${row}</summary><div class="list">${items.map(y=>textRow(y.label,exact(y.tokens))).join('')}</div></details>`
   }
   function contextView(d,breakdown){
     const {p,w,last:l,used}=d,space=Math.max(0,w-used)
-    const input=l.input_tokens,cache=l.cached_input_tokens,output=l.output_tokens
+    const input=l.input_tokens,output=l.output_tokens
+    const read=l.cached_input_tokens??l.input_tokens_details?.cached_tokens
+    const cache=Number.isSafeInteger(read)&&num(read)&&num(input)&&read<=input?read:null
     const rich=breakdown?.total===used && breakdown.categories?.length>0
     const pending=breakdown===undefined
     let rows=rich?breakdown.categories:pending?[{label:'输入',tokens:used}]:[{label:'输入',tokens:input},{label:'输出（含推理）',tokens:output}]
@@ -94,7 +99,7 @@
     rows.push({label:tx('剩余空间'),tokens:space,color:'var(--free)'})
     const items=pending?'<div class="context-placeholder" aria-hidden="true">'+
       '<i></i>'.repeat(7)+'</div>':rows.map((x,i)=>slice(x,i,w)).join('')
-    const groups=[{label:tx('缓存复用'),tokens:cache,color:'#3276db'},{label:tx('本步新增输入'),tokens:num(cache)&&num(input)?Math.max(0,input-cache):null,color:'var(--fresh)'}]
+    const groups=[{label:tx('缓存复用'),tokens:cache,color:'#3276db'},{label:tx('本步新增输入'),tokens:cache===null?null:input-cache,color:'var(--fresh)'}]
     return `<div class="hero">
       <span title="${tx('剩余')} ${exact(space)} Token">${tx('已使用')} <strong style="color:${contextColor(p)||'inherit'}">${pct(p)}</strong></span>
       <span class="sub" title="${exact(used)} / ${exact(w)} Token">${tiny(used)} / ${tiny(w)}</span>
@@ -120,32 +125,34 @@
       }
       return `<path d="${path}" fill="none" stroke="${color}" stroke-width="${dash?1.4:2}" stroke-dasharray="${dash}" stroke-linecap="round"/>${dots}`
     }
-    return `<svg class="plot" viewBox="0 0 300 77" role="slider" tabindex="0" aria-label="${tx('逐次查看请求速度和缓存命中')}" aria-valuemin="1" aria-valuemax="${a.length}">
+    return `<svg class="plot" viewBox="0 0 300 77" role="slider" tabindex="0" aria-label="${tx('逐条查看正文速度和对应请求的缓存命中率')}" aria-valuemin="1" aria-valuemax="${a.length}">
       <path d="M4 8H296M4 39H296M4 70H296" stroke="#E3E6E8" stroke-width="1" fill="none" stroke-dasharray="3 4"/>
       <path class="mark" stroke="#B8C2BF" stroke-width="1" stroke-dasharray="2 2"/>
       ${line('cache','var(--health)','4 4')}${line('speed','var(--blue)')}
     </svg>`
   }
   function speedView(d,info,waiting){
-    const a=info?.series||d.series, s=a.at(-1), rates=a.map(x=>x.speed).filter(num)
-    const avg=info?.avg??(rates.length?rates.reduce((a,b)=>a+b)/rates.length:null)
-    const peak=info?.peak??(rates.length?Math.max(...rates):null)
-    const model=info?.model
-    const chart=prefs.popoverCharts&&a.length?`<div class="graph" title="${tx('日志估算')}">
+    const body=info?.body,a=body?.series||[],s=a.at(-1)
+    const currentSession=report?.sessions.find(v=>v.current)
+    const chart=prefs.popoverCharts&&a.length?`<div class="graph" title="${tx('只统计已完成且有独立计时的正文。缓存命中率来自同一次请求。')}">
       ${graph(a)}
-      <div class="legend"><span><i></i>${tx('速度')}</span><span><i class="cache"></i>${tx('缓存命中')}</span><span>${tx('近')} ${a.length}${locale==='zh'?' '+tx('次请求',a.length):''}</span></div>
+      <div class="legend"><span><i></i>${tx('正文速度')}</span><span><i class="cache"></i>${tx('缓存命中')}</span><span>${tx('近')} ${a.length} ${tx('条回复',a.length)}</span></div>
       <div class="micro"></div>
     </div>`:''
     const rate=n=>num(n)?dec(n)+' tok/s':'—'
-    return `${info?textRow(tx('实际模型'),model||'—')+textRow(tx('轮次 / 请求'),exact(info.turns)+' / '+exact(info.steps))+textRow(tx('累计 Token'),exact(info.total)):
+    return `${info?textRow(s?tx('正文模型'):tx('实际模型'),(s?s.model:info.model)||'—')+textRow(tx('轮次 / 请求'),exact(info.turns)+' / '+exact(info.steps))+textRow(tx('累计 Token'),exact(info.total)):
       textRow(tx('本次输入'),exact(d.last.input_tokens))+textRow(tx('本次输出'),exact(d.last.output_tokens))}
-    ${textRow(tx('平均速度'),rate(avg))}
-    ${textRow(tx('峰值速度'),rate(peak))}
-    ${chart||textRow(tx('最近速度'),rate(s?.speed))+textRow(tx('缓存命中'),pct(s?.cache))}
+    ${s?textRow(tx('正文均速'),rate(body.avg))+textRow(tx('正文峰值'),rate(body.peak))+
+      (chart||textRow(tx('最近正文速度'),rate(s.speed))+textRow(tx('缓存命中'),pct(s.cache))):
+      `<p class="sub">${tx('暂无可靠的正文样本')}</p>`}
     ${info?`<details class="more" data-group="more"><summary><span class="name">${tx('更多统计')} ${ico('caret-right')}</span></summary><div class="list">
-        ${textRow(tx('累计输出'),exact(info.output))}${textRow(tx('其中推理'),exact(info.thought))}${textRow(tx('工具调用'),exact(info.calls))}${textRow(tx('上下文压缩'),exact(info.compact))}${textRow(tx('错误 / 重试'),exact(info.errors)+' / '+exact(info.retries))}
+        ${textRow(tx('正文样本'),exact(body?.count??0))}${num(body?.p95)?textRow(tx('正文速度 P95'),rate(body.p95)):''}
+        ${textRow(tx('最近请求吞吐量'),rate(info.series?.at(-1)?.speed))}
+        ${textRow(tx('平均请求吞吐量'),rate(info.avg))}${textRow(tx('峰值请求吞吐量'),rate(info.peak))}
+        ${textRow(tx('累计输出'),exact(info.output))}${textRow(tx('其中推理'),exact(info.thought))}${textRow(tx('工具调用'),exact(info.calls))}${textRow(tx('上下文压缩'),exact(info.compact))}${textRow(tx('错误 / 重试'),exact(info.errors)+' / '+exact((info.retries||0)+(currentSession?.networkRetries||0)))}
+        ${info.turnErrors?textRow(tx('仅回合失败'),exact(info.turnErrors)):''}${info.toolFailures?textRow(tx('工具失败'),exact(info.toolFailures)):''}${currentSession?.connections?textRow(tx('连接异常'),exact(currentSession.connections)):''}
       </div></details>
-      <div class="timings">${textRow(tx('模型估时'),ms(info.elapsed))}${textRow(tx('工具用时'),ms(info.tools))}${textRow(tx('首 Token 延迟'),ms(info.ttft))}</div>`:`<p class="sub end">${ico('clock')}${waiting?tx('正在读取会话统计…'):tx('仅显示近期记录，速度包含等待时间')}</p>`}`
+      <div class="timings">${textRow(tx('模型估时'),ms(info.elapsed))}${textRow(tx('工具用时'),ms(info.tools))}${textRow(tx('首 Token 延迟'),ms(info.ttft))}</div>`:`<p class="sub end">${ico('clock')}${waiting?tx('正在读取会话统计…'):tx('暂无用量数据')}</p>`}`
   }
   function bindPlot(panel,a){
     const svg=panel.querySelector('.plot')
@@ -158,7 +165,7 @@
       svg.querySelectorAll('circle').forEach(c=>c.setAttribute('r',Number(c.dataset.i)===index?3.8:1.9))
       svg.setAttribute('aria-valuenow',index+1)
       svg.setAttribute('aria-valuetext',dec(e.speed)+' tok/s, '+pct(e.cache))
-      panel.querySelector('.micro').innerHTML=`<span>${tx('输出')} <b>${tiny(e.tokens)}</b></span><b>${dec(e.speed)} tok/s</b><span>${tx('命中')} <b>${pct(e.cache)}</b></span>`
+      panel.querySelector('.micro').innerHTML=`<span>${tx('正文')} <b>${tiny(e.tokens)}</b></span><b>${dec(e.speed)} tok/s</b><span>${tx('命中')} <b>${pct(e.cache)}</b></span>`
     }
     svg.onpointermove=e=>{const r=svg.getBoundingClientRect();focus(Math.round(((e.clientX-r.left)*300/r.width-4)*(a.length-1)/292))}
     svg.onpointerleave=()=>focus(a.length-1)

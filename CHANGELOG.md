@@ -1,5 +1,29 @@
 # 更新日志
 
+## v0.10.10
+
+[简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.10/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.10/README.en.md)
+
+### Windows 桌面版
+
+- **正文速度**　底栏显示最近一条有可靠计时的完整回复。工具调用期间保留上次读数。请求吞吐量移至「更多统计」。
+- **统计完整性**　在概览中分别查看请求、回合和工具的成功率及样本数，核对价格、缓存、计时覆盖和日志缺口。用量不完整或额度快照过期时暂停推算。
+- **错误归组**　同一会话和模型下，间隔不超过 3 分钟的连续断流与重试可展开查看。切到「明细」逐条核对。新增「仅回合失败」筛选，修复超长工具输出导致失败状态遗漏的问题。
+- **用量汇总**　覆盖所选时间和来源内的全部已索引记录。明细每页 40 条。同名项目按工作目录区分。修复新旧日志重复计数、异常间隔抬高吞吐量和跨日后统计范围未更新的问题。
+- **设置与价格**　设置按六组排列，支持 Ctrl+F 搜索、查看已修改项和逐项恢复。自定义单价按速度档保留临时草稿。切换币种或计数单位后，每轮统计同步刷新。
+
+**升级**　打开「设置 → 系统与维护 → 检查更新」。兼容的版本可在会话空闲时热更新。首次安装、从 v0.10.7 或更早版本升级，或面板提示手动安装时，请下载 Windows ZIP 和同名 `.sha256` 文件。核对 SHA-256 后完整解压，在解压目录运行 `powershell.exe -NoProfile -File .\install.ps1 -EnableTray`。
+
+### Windows desktop
+
+- **Reply speed** now shows the latest complete reply with reliable text timing. Tool calls preserve the last reading. Request throughput is available under **More statistics**.
+- **Data integrity** reports request, turn, and tool success rates with sample sizes. Check pricing, cache and timing coverage alongside gaps in the local index. Incomplete usage or a stale snapshot pauses quota projections.
+- **Errors** groups consecutive disconnections and retries up to three minutes apart within each session and model. Expand a group, switch to **Details**, or filter for **Turn-only failure**. Long tool output no longer hides failed commands.
+- **Usage totals** include all indexed records in the selected period and sources. Event tables show 40 rows per page. Working directories distinguish projects with identical names. Fixes cover duplicate usage across log formats, timing outliers, and stale date ranges after midnight.
+- **Settings and pricing** now support six settings groups, Ctrl+F search, a **Modified** filter, individual resets, and in-memory rate drafts per service tier. Per-turn statistics refresh when currency or display units change.
+
+**Upgrade**　Select **Settings → System → Check for updates**. Compatible updates can apply when sessions are idle. For new installations, v0.10.7 or earlier, or a requested manual upgrade, download the Windows ZIP and matching `.sha256` file. Verify the checksum, extract the full archive, and run `powershell.exe -NoProfile -File .\install.ps1 -EnableTray` in the extracted directory.
+
 ## v0.10.9
 
 [简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.9/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.9/README.en.md)

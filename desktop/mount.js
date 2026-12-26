@@ -27,7 +27,7 @@ function mount({container,model}){
     allowance.onclick=e=>{e.preventDefault();e.stopPropagation();openDashboard('quota')}
     panel.querySelector('[data-dashboard]').onclick=()=>openDashboard()
     body.addEventListener('click',e=>{
-      if(e.target.closest('[data-open-detection]'))openDashboard('settings','stats')
+      if(e.target.closest('[data-open-detection]'))openDashboard('settings','model')
     })
     function chatCopy(el,text){
       const before=el.innerHTML
@@ -191,7 +191,7 @@ function mount({container,model}){
       arc.setAttribute('stroke',remaining>=50?'#31966b':remaining>=20?'#cc8b24':'#df5b56')
     }
     function chips(){
-      const p=data?.p, s=(detail.speed?.series||data?.series)?.at(-1)?.speed
+      const p=data?.p, s=detail.speed?.body?.series.at(-1)?.speed
       const ring=Ring({percent:p})
       ring.style.transform='rotate(-90deg)'
       context.querySelector('svg')?.remove()
@@ -215,7 +215,7 @@ function mount({container,model}){
       context.querySelector('span').textContent=pct(p)
       speed.querySelector('span').innerHTML=dec(s)+'<span class="unit"> tok/s</span>'
       context.setAttribute('aria-label',`${tx('上下文窗口，已使用')} `+pct(p))
-      speed.setAttribute('aria-label',`${tx('会话统计，估算速度')} `+dec(s)+' tok/s')
+      speed.setAttribute('aria-label',tx('会话统计')+' · '+(num(s)?tx('最近正文速度')+' '+dec(s)+' tok/s':tx('暂无可靠的正文样本')))
     }
     let lastMarkup
     function render(keep=false){
@@ -247,10 +247,13 @@ function mount({container,model}){
       body.innerHTML=markup
       body.querySelectorAll('details').forEach(x=>{
         if(wasOpen.includes(x.dataset.group))x.open=true
+        if(x.dataset.group==='more')x.ontoggle=()=>{
+          if(x.open&&x.isConnected&&(!report?.version||Date.now()-report.at>10000))queueHistory()
+        }
         if(focused===x.dataset.group)x.querySelector('summary')?.focus({preventScroll:true})
       })
       if(onLink)body.querySelector('[data-open-detection]')?.focus({preventScroll:true})
-      if(!reading&&data)bindPlot(panel,detail.speed?.series||data.series)
+      if(!reading&&data)bindPlot(panel,detail.speed?.body?.series||[])
       if(plotFocused)body.querySelector('.plot')?.focus({preventScroll:true})
       place()
       const list=body.querySelector('.context-list')

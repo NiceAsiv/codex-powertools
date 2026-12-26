@@ -9,12 +9,13 @@
   async function copyText(text,feedback=notice){
     try{await navigator.clipboard.writeText(text);feedback(tx('已复制'))}catch{feedback(tx('剪贴板不可用'))}
   }
-  function navigate(next){
-    editing=false
+  function navigate(next,kind=''){
+    editing=next==='prices'&&priceDrafts.has(priceTier)
+    confirmReset=false;changedOnly=false
     clearTimeout(noticeTimer)
     modal.querySelector('[role=status]').textContent=''
-    tab=next;query=model=session=result=sourceFilter='';pageNo=0
-    if(!report&&next!=='settings')queueHistory()
+    tab=next;query=model=session=sourceFilter=projectFilter='';result=kind;pageNo=0
+    if(next!=='settings'&&(!report||report.pending||(['errors','events'].includes(next)&&(!report.version||Date.now()-report.at>10000))))queueHistory()
     paint(true)
   }
   function handleClick(e){
@@ -25,28 +26,60 @@
     if(d.detect){if(e.isTrusted)requestDetection(d.detect);return}
     if(d.tier||d.processing){
       const tier=d.tier||d.processing
-      if(!editing&&tierIds.includes(tier))priceTier=tier
+      if(tierIds.includes(tier)){priceTier=tier;editing=editing||priceDrafts.has(tier)}
       return paint()
     }
     if(d.band){priceBand=d.band;return paint()}
     if('reprice' in d)return requestPricing(true)
-    if('editPrices' in d){editing=!editing;return paint(true)}
+    if('editPrices' in d)return togglePriceEditor()
     if('close' in d)return modal.close()
     if('refresh' in d){queueHistory();b.setAttribute('aria-busy','true');if(!report)paint();return}
     if(d.tab||d.go)return navigate(d.tab||d.go)
+    if(d.issueView){
+      issueView=d.issueView;pageNo=0
+      return paint()
+    }
+    if('clearProject' in d){projectFilter='';pageNo=0;return paint()}
+    if('issue' in d){
+      if(tab!=='errors')return navigate('errors',d.issue)
+      result=d.issue;pageNo=0
+      paint()
+      modal.querySelector('[data-issue][aria-pressed=true]')?.focus({preventScroll:true})
+      return
+    }
+    if('allIssues' in d){range='all';return navigate('errors')}
     if('alerts' in d||d.source||d.project){
-      tab='events';model=session='';query=d.project||'';sourceFilter=d.source||'';pageNo=0
+      tab='events';model=session=query='';sourceFilter=d.source||'';pageNo=0
+      const project=d.project&&report.sessions.find(s=>projectLabel(s)===d.project)
+      projectFilter=project?projectKey(project):''
       result='alerts' in d?'cache':''
       return paint(true)
     }
     if(d.heat)heat=d.heat
     else if(d.projectMetric)projectMetric=d.projectMetric
     else if(d.page){pageNo+=Number(d.page);return paint(true)}
-    else if(d.group){group=d.group;query='';return paint(true)}
-    else if(d.color){prefs.tint=d.color;savePrefs()}
-    else if(d.reset){
-      for(const [id,[g,defaultValue]] of Object.entries(options))if(g===d.reset)prefs[id]=defaultValue
-      savePrefs();notice(tx('已恢复本组默认设置'))
+    else if(d.group||'modified' in d||'clearSettings' in d){
+      confirmReset=false
+      if(d.group){group=d.group;changedOnly=false;query=''}
+      if('modified' in d)changedOnly=!changedOnly
+      if('clearSettings' in d)query=''
+      modal.querySelector('[data-find=settings]').value=query
+      return refreshSettings({top:true,focus:'clearSettings' in d?'[data-find=settings]':null})
+    }else if(d.color){
+      prefs.tint=d.color;confirmReset=false;savePrefs()
+      return refreshSettings({focus:`[data-color="${d.color}"]`})
+    }else if('enable' in d){
+      prefs.enabled=true;savePrefs()
+      return refreshSettings({focus:'[data-find=settings]'})
+    }else if(d.reset||'cancelReset' in d){
+      confirmReset=!!d.reset
+      return refreshSettings({focus:confirmReset?'[data-cancel-reset]':'[data-reset]'})
+    }else if('confirmReset' in d&&confirmReset||d.default){
+      const keys=d.default?[d.default]:groupKeys(group)
+      for(const id of keys)prefs[id]=options[id][1]
+      confirmReset=false;savePrefs()
+      if(saveState==='saved')notice(d.default?tx('已恢复默认值'):tx('已恢复本组默认设置'))
+      return refreshSettings({focus:d.default?'[data-modified]':'[data-group="'+group+'"]'})
     }else if(d.copy==='config'){
       const {autoCheck,autoInstall,...display}=prefs
       return copyText(JSON.stringify({version:1,display},null,2))
@@ -54,7 +87,8 @@
     else if(d.copy==='error')return copyText(b.closest('tr').innerText.trim())
     else if('import' in d){
       const form=modal.querySelector('.import')
-      form.hidden=!form.hidden
+      importOpen=form.hidden;form.hidden=!importOpen
+      b.setAttribute('aria-expanded',String(importOpen))
       if(!form.hidden)form.querySelector('textarea').focus()
       return
     }else if('apply' in d){
@@ -62,25 +96,35 @@
         const obj=JSON.parse(modal.querySelector('textarea').value)
         if(obj.version!==1||typeof obj.display?.enabled!=='boolean')throw Error()
         const {autoCheck,autoInstall}=prefs
-        prefs={...parseOptions(obj.display),autoCheck,autoInstall};savePrefs();notice(tx('已应用配置，保留本机更新设置'))
+        prefs={...parseOptions(obj.display),autoCheck,autoInstall};savePrefs()
+        if(saveState==='saved'){
+          importOpen=false;importDraft=''
+          notice(tx('已应用配置，保留本机更新设置'))
+        }
+        confirmReset=false
+        return refreshSettings({focus:'[data-import]'})
       }catch{return notice(tx('请粘贴 PowerTools 导出的配置'))}
     }else return
     paint()
   }
   function handleInput({target:el}){
+    if(el.matches('[data-rate]'))return rememberPrice(el)
+    if(el.matches('.import textarea'))importDraft=el.value
     if(el.dataset.find){
       query=el.value;pageNo=0
       if(el.dataset.find==='settings'){
-        const rows=modal.querySelector('[data-settings]')
-        rows.innerHTML=settingRows()
-        enhanceMenus(rows)
+        confirmReset=false
+        refreshSettings({top:true})
       }
       else modal.querySelector('[data-results]').innerHTML=eventRows()
     }
     if(el.type==='range'||el.type==='color'){
       const id=el.dataset.pref
       prefs[id]=el.type==='range'?el.valueAsNumber:el.value
-      if(el.type==='range')el.nextElementSibling.textContent=el.value+'%'
+      if(el.type==='range'){
+        el.nextElementSibling.textContent=el.value+'%'
+        el.setAttribute('aria-valuetext',el.value+'%')
+      }
       applyExtras(true)
       for(const v of views)v.display()
       const preview=modal.querySelector('[data-preview]')
@@ -98,11 +142,20 @@
         prefs.fx=el.value?el.valueAsNumber:0
       }else prefs[id]=el.type==='checkbox'?el.checked:el.type==='range'?el.valueAsNumber:el.value
       savePrefs()
+      if(confirmReset||changedOnly&&!modified(id)||['currency','bubble','enabled','context','warn','popoverTools','outline'].includes(id)){
+        confirmReset=false
+        return refreshSettings({focus:`[data-picker="${id}"],input[data-pref="${id}"]`})
+      }
+      if(id==='tint')for(const swatch of modal.querySelectorAll('[data-color]')){
+        const active=swatch.dataset.color===prefs.tint
+        swatch.setAttribute('aria-pressed',String(active))
+        swatch.innerHTML=active?ico('check'):''
+      }
       const count=modal.querySelector('[data-source-count]')
       if(count)count.textContent=enabledCount()+' / '+extraSources.length
       const preview=modal.querySelector('[data-preview]')
       if(preview)preview.innerHTML=previewOptions()
-      if(id==='tint'||id==='currency')paint()
+      syncSettings()
       return
     }
     switch(el.dataset.filter){
@@ -118,7 +171,7 @@
     pageNo=0
     paint()
   }
-  function openDashboard(firstTab='overview',firstGroup='general'){
+  function openDashboard(firstTab='overview',firstGroup='general',state){
     if(modal?.open){modal.close();return}
     for(const v of views)v.close()
     const box=modal=document.createElement('section')
@@ -141,10 +194,23 @@
     box.onchange=handleChange
     box.onfocusout=e=>{if(queuedPaint&&e.target.type==='date')queueMicrotask(()=>{if(queuedPaint)repaintWhenIdle()})}
     box.onsubmit=e=>{e.preventDefault();if(e.target.matches('[data-prices]'))savePrices(e.target)}
+    let dateKey=localDay(new Date()),previousTick=Date.now()
     const refreshTimer=setInterval(()=>{
-      if(prefs.refresh&&!document.hidden&&!['settings','prices'].includes(tab))queueHistory()
+      if(document.hidden||!prefs.enabled||['settings','prices'].includes(tab))return
+      const day=localDay(new Date()),now=Date.now()
+      const expired=report?.quota?.windows.some(w=>w.reset>previousTick&&w.reset<=now)||
+        latestQuota()?.windows.some(w=>w.reset>previousTick&&w.reset<=now)
+      if(prefs.refresh)queueHistory()
+      else if(report&&(day!==dateKey||expired||range==='day'))repaintWhenIdle()
+      dateKey=day;previousTick=now
     },60000)
     const events=new AbortController(), {signal}=events
+    document.addEventListener('visibilitychange',()=>{
+      if(box.open&&!document.hidden&&!['settings','prices'].includes(tab)&&prefs.enabled){
+        if(report?.pending||prefs.refresh||!report||Date.now()-report.at>10000)queueHistory()
+        repaintWhenIdle()
+      }
+    },{signal})
     const restore=document.activeElement
     let prev=''
     positionDashboard=()=>{
@@ -165,15 +231,28 @@
     }
     box.close=()=>{
       if(!box.open)return
-      box.open=false; events.abort();observer.disconnect();shell.remove()
+      box.open=false; clearTimeout(historyTimer);events.abort();observer.disconnect();shell.remove()
       entry?.removeAttribute('aria-current')
       if(modal===box){clearInterval(refreshTimer);clearTimeout(noticeTimer);closePicker();queuedPaint=false;editing=false;modal=null;query='';positionDashboard=()=>{}}
+      restoreSettings()
       if(restore?.isConnected)restore.focus({preventScroll:true})
     }
     const observer=new ResizeObserver(positionDashboard)
     if(entry)observer.observe(entry.closest('[data-sidebar-nav-list]')||entry)
     document.addEventListener('keydown',e=>{
-      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(picker)closePicker(true);else box.close()}
+      if(e.isComposing||e.keyCode===229)return
+      if(tab==='settings'&&!picker&&(e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='f'){
+        e.preventDefault();e.stopPropagation()
+        const input=box.querySelector('[data-find=settings]')
+        input.focus();input.select();return
+      }
+      if(e.key==='Escape'){
+        e.preventDefault();e.stopPropagation()
+        if(picker)closePicker(true)
+        else if(confirmReset)box.querySelector('[data-cancel-reset]').click()
+        else if(tab==='settings'&&query)box.querySelector('[data-clear-settings]').click()
+        else box.close()
+      }
     },{capture:true,signal})
     document.addEventListener('pointerdown',e=>{
       if(!e.composedPath().includes(shell)&&!e.composedPath().includes(entry)&&!e.composedPath().includes(quick))box.close()
@@ -187,6 +266,10 @@
     entry?.setAttribute('aria-current','page')
     positionDashboard()
     navigate(prefs.enabled?firstTab:'settings')
+    if(state){
+      restoreSettings(state)
+      if(tab==='settings')paint(true)
+    }
     box.querySelector('nav .selected').focus({preventScroll:true})
   }
   function ensureEntry(){

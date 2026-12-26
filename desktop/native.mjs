@@ -37,8 +37,8 @@ function trace(message){
   }catch{}
 }
 host.log(trace)
-trace('event=start version=0.10.9')
-const history=createHistory(managed?path.join(host.root,'cache'):null)
+trace('event=start version=0.10.10')
+const history=createHistory(managed?path.join(host.root,'cache'):null,true)
 const jobs=new Map()
 let wake=false
 async function deliver(run,name,id,load){
@@ -66,7 +66,7 @@ function reportMount(page){
 }
 async function refresh(run){
   phase='probe'
-  let page=await run('globalThis.__codexPowerTools?.version==="0.10.9" && globalThis.__codexPowerTools.uiRevision===16 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="0.10.10" && globalThis.__codexPowerTools.uiRevision===20 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     phase='mount'
     if(!failures)trace('event=install-ui')
@@ -92,7 +92,7 @@ async function refresh(run){
       result.closed=!dashboard()
       return result
     })()`)
-    confirmed=report?.version==='0.10.9' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
+    confirmed=report?.version==='0.10.10' && report.loaded && report.sidebar && report.composer && report.opened && report.settings && report.closed
     console.log(JSON.stringify(report))
     return
   }

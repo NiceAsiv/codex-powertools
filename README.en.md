@@ -1,18 +1,20 @@
 # Codex PowerTools
 
-[简体中文](README.md) · English　|　[Download v0.10.9 for Windows](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.9/Codex-PowerTools-v0.10.9-Windows.zip) · [SHA-256](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.9/Codex-PowerTools-v0.10.9-Windows.zip.sha256) · [Release notes](https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.10.9) · [User guide in Chinese](desktop/README.md)
+[简体中文](README.md) · English　|　[Download v0.10.10 for Windows](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip) · [SHA-256](https://github.com/NiceAsiv/codex-powertools/releases/download/v0.10.10/Codex-PowerTools-v0.10.10-Windows.zip.sha256) · [Release notes](https://github.com/NiceAsiv/codex-powertools/releases/tag/v0.10.10) · [User guide in Chinese](desktop/README.md)
 
-Codex PowerTools shows context usage and estimated generation speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, and model.
+Codex PowerTools shows context usage and reply speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, model, and source.
+
+**v0.10.10** adds [data integrity checks](#data-integrity) with separate success rates for requests, turns, and tools. The [Errors view](#errors) groups consecutive disconnections and retries so you can trace what happened.
 
 This community-maintained project supports the Microsoft Store edition of Codex on Windows 10 and 11. Some versions appear as ChatGPT. The code is available under the [MIT license](LICENSE).
 
-![Context breakdown and cache reuse on the left, session statistics and the last 14 requests on the right](desktop/metrics-en.png)
+![Context breakdown and cache reuse on the left, session statistics and speed chart on the right](desktop/metrics-en.png)
 
 *Figure 1. Two views of the same session, opened separately. Hover for details, click to pin, and press Esc to close. All screenshots use sample data.*
 
 ## Installation and upgrades
 
-1. Download the Windows ZIP and the matching `.sha256` file above. Run `Get-FileHash .\Codex-PowerTools-v0.10.9-Windows.zip -Algorithm SHA256` in PowerShell and compare the hash with the first field in the checksum file.
+1. Download the Windows ZIP and the matching `.sha256` file above. Run `Get-FileHash .\Codex-PowerTools-v0.10.10-Windows.zip -Algorithm SHA256` in PowerShell and compare the hash with the first field in the checksum file.
 2. If the hashes match, extract the entire archive. Open PowerShell in the extracted folder and run this command to install PowerTools with the tray helper.
 
 ```powershell
@@ -21,43 +23,74 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 3. If a standard window is already running, choose **Reopen once after quitting** from the tray, save your work, and press **Ctrl+Q**. The helper reopens the same Store app. Select **PowerTools** in the sidebar.
 
-**Upgrading from v0.10.7 or earlier** requires one manual installation of v0.10.9. For subsequent releases, select **Settings → System → Check for updates**. Compatible interface and analytics changes can apply while sessions are idle. Automatic installation is off by default. Changes to the native tray or launcher require a new installation.
+**Existing users** can select **Settings → System → Check for updates**. For a compatible update, download it, close the panel, and let PowerTools apply it when sessions are idle. Automatic installation is off by default. Follow the installation steps above for v0.10.7 or earlier, or when the updater calls for a manual installation.
 
 For on-demand use without a login helper, run `install.cmd` instead. After fully quitting the client, run `powershell.exe -NoProfile -File "$env:LOCALAPPDATA\CodexPowerTools\start.ps1"`.
 
 ## Composer indicators
 
-With the default settings, the ring and percentage stay green through 60% of the context window, shift gradually to amber at 80%, and reach red at 95%. Adjust **Warning threshold** in **Settings → Usage & metrics**. This visual warning does not trigger compaction. The speed icon and value keep their color when the panel opens.
+**Reply speed** shows the latest reliably timed text generation in the current session. Tool calls and interrupted replies leave the last reading in place. Open **More statistics** in the speed popover to compare it with request throughput.
+
+With the default settings, the ring and percentage stay green through 60% of the context window, shift gradually to amber at 80%, and reach red at 95%. Adjust **Warning threshold** in **Settings → Status bar**. This visual warning does not trigger compaction. The speed icon and value keep their color when the panel opens.
 
 <img src="desktop/context-ramp.png" width="490" alt="Context colors at 42%, 70%, 80%, 90%, and 98% usage in dark and light themes">
 
 During generation, the popover keeps the last complete breakdown until the new counts and categories agree. Expanded rows and scroll position stay in place. Switching sessions or compacting the context clears the previous breakdown.
 
-Under **Settings → Usage & metrics → Metric popovers**, charts are on by default. The Dubias shortcut and bottom toolbar are off by default. Each has its own switch. Hiding charts keeps the numbers and expandable categories visible.
+Under **Settings → Status bar**, charts are on by default. The Dubias shortcut and bottom toolbar are off by default. Each has its own switch. Hiding charts keeps the numbers and expandable categories visible.
 
-## Measurements and interpretation
+## Usage overview
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="desktop/overview-en-dark.png">
   <img src="desktop/overview-en.png" alt="Local requests, token usage, estimated cost, the usage heatmap, and model health">
 </picture>
 
-*Figure 2. Overview aggregates local sessions in the selected interval. Switching conversations preserves the interval.*
+*Figure 2. Overview includes every indexed session in the selected interval. Switching chats preserves the interval.*
+
+The default interval is the current weekly quota cycle. When no valid weekly snapshot is available, it starts on Monday. The panel displays cached statistics first and processes changes in the background. It distinguishes projects with the same name by working directory. Usage from different accounts on the same device may still be combined.
+
+Under **Settings → Usage & cost**, choose whether to include CLI sessions, subagents, and background reviews independently. To inspect a single chat, select **Current session** in **Requests** or **Errors**. Totals cover the full selection across all 40-row pages.
+
+### Measurements and interpretation
 
 | Measure | Data and method | Limitations |
 | --- | --- | --- |
 | Context usage | Latest recorded token count relative to the context window. Category sizes use o200k tokenization. | Category sizes are estimates. Compaction can change the total. |
-| Generation speed | Output tokens per interval between requests, excluding identifiable tool time. | Queuing, network latency, and logging delays can affect the estimate. |
+| Reply speed | The composer shows text tokens per second for the latest reliably timed reply in the current chat. The mean divides total eligible tokens by total text generation time. | Completed replies need separate text timing, at least 32 tokens and at least 0.5 seconds. Tool calls preserve the last reading. A dash indicates no qualifying reply yet. |
+| Request throughput | In **Session statistics → More statistics**, output tokens per request interval excluding identifiable tool time. | Includes reasoning and tool call output. Queuing, network latency and logging delays can affect this estimate. |
 | Requests and caching | Deduplication by request identifier. Cache hit rates are weighted by known input token counts. | The log may omit requests and errors. |
 | Limits and cost | Local quota snapshots and per-request estimates based on model, service tier, input length, cache reads and writes, and output. Prices come from [OpenAI](https://developers.openai.com/api/docs/pricing) or local overrides. | Totals exclude unpriced requests. Estimates do not determine the subscription bill. |
 
-**Overview** defaults to the current weekly quota cycle. If no valid weekly limit is available, the interval starts on Monday. Filter **Requests** or **Errors** to inspect the current session. CLI sessions, subagents, and background reviews can be included independently.
+### Data integrity
 
-The panel shows cached statistics first and processes new log records in the background. It displays up to 60,000 recent events. Projects with identical folder names and sessions from different accounts on the same machine may be grouped together.
+Expand **Data integrity** in **Overview** to see the sample size behind each rate.
+
+- **Request success** is estimated by dividing distinct usage records by the sum of those records and explicit request errors. Retries, standalone connection issues, and tool failures are excluded.
+- **Turn and tool success** use separate counts of known outcomes. Cancellations, declined operations, and unknown results are excluded. A dash indicates no eligible samples.
+- **Coverage** reports priced requests and tokens, cache reads, throughput timing, and time-to-first-token measurements for the selected period and sources. File checks cover the full local index. Quota projections pause when usage records are incomplete or the snapshot is stale.
+
+![Data integrity expanded to show sample sizes, coverage, and local file checks](desktop/integrity-en.png)
+
+*Figure 3. The example contains 681 usage records and one explicit request error. The estimated success rate is 681 / 682. Three retries are counted separately.*
+
+### Errors
+
+**Grouped** combines consecutive events in the same category, session, and model when the gap between them is at most three minutes. Command failures must also share an exit code. A disconnection and its automatic retries can appear together. A new usage record starts a fresh sequence.
+
+![An expanded group containing one disconnection and two automatic retries](desktop/errors-en.png)
+
+*Figure 4. Two retries follow a disconnection. “Later usage observed” means the same session and model produced a usage record within three minutes. The original request may still have failed.*
+
+Expand a group for its ten most recent events or choose **Details** to inspect every entry. Use **Turn-only failure** when the log records a failed turn without a matching request error. When both events can be matched, the error appears once.
+
+### Cost estimates
 
 **Pricing** compares rates by speed and context length. Selecting a rate only changes the table. Estimates use the service tier recorded for each request, then the session setting for the same model, then Standard. Hover over a cost in **Requests** to inspect the source and cache counts.
 
-Ordinary input excludes cache reads and writes. [Prompt cache](https://developers.openai.com/api/docs/guides/prompt-caching) writes are priced separately for 30-minute and 12-hour lifetimes. When the log provides only a write total, estimates assume 30 minutes. Under **Settings → Usage & metrics → Cache write lifetime**, choose 12 hours or skip those requests.
+Ordinary input excludes cache reads and writes. [Prompt cache](https://developers.openai.com/api/docs/guides/prompt-caching) writes are priced separately for 30-minute and 12-hour lifetimes. When the log provides only a write total, estimates assume 30 minutes. Under **Settings → Usage & cost → Cache write lifetime**, choose 12 hours or skip those requests.
+
+Custom rate drafts stay in the current window when you switch service tiers. Estimates use saved rates until you save the draft.
 
 <details>
 <summary>View rates by service tier, context length, and cache lifetime</summary>
@@ -68,17 +101,21 @@ Ordinary input excludes cache reads and writes. [Prompt cache](https://developer
 
 ## Dubias model fingerprinting
 
-Open **Settings → Usage & metrics → Dubias**. If you enabled the Dubias shortcut, you can also open it from the context popover. Check the last applied model, reasoning effort, and service tier. The test requires a local session with a recorded OpenAI provider and an active ChatGPT sign-in in Codex.
+Open **Settings → Model test → Dubias**. If you enabled the Dubias shortcut, you can also open it from the context popover. Check the last applied model, reasoning effort, and service tier. The test requires a local session with a recorded OpenAI provider and an active ChatGPT sign-in in Codex.
 
 Selecting **Run test** submits three independent numerical prompts in sequence through the bundled Codex CLI. **These requests consume account quota**. You can stop the test at any time. Requests already sent may still incur charges. Opening the dashboard or switching languages does not start a test.
 
 ![Dubias settings and candidate ranking](desktop/detection-en.png)
 
-*Figure 3. Simulated candidate ranking. Reference A–C are illustrative labels.*
+*Figure 5. Simulated candidate ranking. Reference A–C are illustrative labels.*
 
 [lmfpd-sdk](https://www.npmjs.com/package/lmfpd-sdk) scores new responses locally against a reference set. The panel reports usable samples, reference date, scores, and relative weights. The rankings depend on the models represented in the reference set, generation settings, and sampling variability. Relative weights apply only to the candidate set. They cannot establish which model produced a previous reply.
 
-## Language and startup
+## Settings and startup
+
+Press **Ctrl+F** in Settings to search labels, descriptions and menu choices. **Modified** lists preferences that differ from their defaults and lets you reset them individually.
+
+![Six settings groups with search and a status bar preview](desktop/settings-preview-en.png)
 
 **Settings → Appearance → Language** defaults to **Match Codex**. Chinese locales use Simplified Chinese. Other locales use English. A manual selection applies to the dashboard, composer indicators, detail panels, and tray.
 
@@ -93,7 +130,8 @@ Selecting **Run test** submits three independent numerical prompts in sequence t
 
 ## Data and network access
 
-- Analytics read `CODEX_HOME/sessions` and store statistics and file offsets under `%LOCALAPPDATA%\CodexPowerTools\cache`. The index excludes message bodies and credentials.
+- Analytics index plain and Zstandard-compressed logs under `CODEX_HOME/sessions` in the background. Subsequent scans process changed files only. The index under `%LOCALAPPDATA%\CodexPowerTools\cache` excludes message bodies, raw errors and credentials.
+- A read-only query of event metadata in `CODEX_HOME/logs_2.sqlite` supplements retry and connection counts while those records are retained.
 - Price refreshes use public OpenAI documentation. Version checks use this repository's GitHub Releases. Dubias retrieves reference data from `lm.ikale.io` or `cdn.jsdmirror.com` on demand. It runs ephemeral sessions in a temporary directory with a read-only sandbox. Test prompts exclude the current conversation and project files.
 - Enhanced mode opens a loopback debugging port. Other local processes may access it. Use this mode on trusted machines only. Fully quitting the client closes the port.
 
@@ -109,6 +147,8 @@ powershell.exe -NoProfile -File .\desktop\dist\install.ps1 -EnableTray
 ```
 
 Run `npm run test:desktop` to test analytics, locale switching, and responsive layouts. Browser tests require Chrome. The model tests use a real challenge generator and simulated CLI responses and scores. They issue no model requests. Run `.\scripts\package.ps1` to generate the Windows ZIP, SHA-256 digest, and release notes in `dist`.
+
+Run `npm run docs:desktop` to regenerate the overview, integrity, event, pricing, settings, and popover screenshots with synthetic data in an offline Chrome session.
 
 ## Attribution
 

@@ -33,7 +33,7 @@ try{
   ]}}
   await entry.click()
   await go('settings')
-  await category('stats')
+  await category('bar')
   const shortcut=dialog.locator('[data-pref=dubiasShortcut]')
   assert.equal(await shortcut.isChecked(),false)
   assert.equal(await dialog.locator('[data-pref=popoverTools]').isChecked(),false)
@@ -55,7 +55,9 @@ try{
   assert.match(await dialog.locator('[data-detection]').innerText(),/91\.3%/)
   await dialog.screenshot({path:'dist/detection-zh.png'})
   assert.equal(await locale('en-US'),'en')
+  await category('bar')
   assert.ok(await shortcut.isChecked())
+  await category('model')
   await reply(result)
   assert.equal(await dialog.locator('[data-detect=start]').innerText(),'Run test')
   await dialog.screenshot({path:'dist/detection-en.png'})
@@ -80,6 +82,10 @@ try{
     for(const tab of ['overview','events','errors','quota','prices','settings']){
       await go(tab)
       if(tab==='overview')await dialog.locator('.tiles').waitFor()
+      if(tab==='errors'){
+        if(await dialog.locator('.scroll-x').evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth+2)))errors.push('error table overflow '+width)
+        if(width===320)await dialog.screenshot({path:'dist/issues-narrow.png'})
+      }
       if(tab==='prices'){
         await dialog.locator('[data-tier=batch]').click()
         await dialog.locator('[data-processing=flex]').click()
@@ -88,9 +94,9 @@ try{
         if(await dialog.locator('.scroll-x').evaluateAll(nodes=>nodes.some(n=>n.scrollWidth>n.clientWidth+2)))errors.push('price table overflow '+width)
         if(width===320)await dialog.screenshot({path:'dist/price-narrow.png'})
       }
-      for(const section of tab==='settings'?['general','motion','chat','system','stats']:['']){
+      for(const section of tab==='settings'?['general','bar','chat','system','stats','model']:['']){
         if(section)await category(section)
-        if(section==='stats')await reply(result)
+        if(section==='model')await reply(result)
         if(width===1340)await assertEnglish(tab+' '+section)
         const overflow=await dialog.evaluate(el=>['header','article','.content','[data-detection]'].filter(s=>{
           const n=el.querySelector(s)
@@ -111,5 +117,5 @@ try{
   assert.match(await panel.innerText(),/Context window/)
   assert.ok(!/[\u3400-\u9fff]/.test(await panel.innerText()))
   assert.deepEqual(errors,[])
-  console.log('OK: automatic locale, explicit overrides, 6 tabs, 5 settings groups, 5 widths, Dubias shortcut, synthetic start, cancel, scores, no HTTP')
+  console.log('OK: automatic locale, explicit overrides, 6 tabs, 6 settings groups, 5 widths, Dubias shortcut, synthetic start, cancel, scores, no HTTP')
 }finally{await browser.close()}

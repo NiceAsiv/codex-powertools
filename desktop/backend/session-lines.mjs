@@ -1,7 +1,89 @@
 // Adapted from citizenll/codex-powertools 0.6.1. See ../licenses.
 import fs from 'node:fs'
+import {createHash} from 'node:crypto'
 // Cache only usage records and timing fields. Never retain conversation bodies.
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
+const issueId=value=>typeof value==='string'&&value.length>0?
+  createHash('sha256').update(value).digest('hex').slice(0,16):undefined
+const toolFailures={CommandExecution:'命令失败',McpToolCall:'MCP 工具失败',FileChange:'文件修改失败',
+  DynamicToolCall:'动态工具失败',ImageGeneration:'图像生成失败',WebSearch:'搜索失败'}
+const terminal=new Set(['task_complete','turn_aborted','task_failed','turn_failed'])
+// Request intervals can include queueing and batching. Keep usage intact but
+// drop implausible timing samples from throughput statistics.
+export function requestMs(elapsed,output){
+  return elapsed>=500&&elapsed<3600000&&count(output)>0&&output<=elapsed?elapsed:null
+}
+// Rollbacks can replay a historical cumulative snapshot and then diverge.
+// Identical totals on two paths need not describe the same usage.
+export const legacyKey=(total,u)=>'legacy-'+total+'-'+count(u.input_tokens)+'-'+count(u.output_tokens)
+// A legacy usage snapshot can be emitted just before the first detailed
+// usage record in a mixed log. Never collapse two distinct detailed records.
+export function matchesLegacy(previous,t,usage,cumulative,turn){
+  if(!previous||!usage||t<previous.t||t-previous.t>2000||
+     previous.turn&&turn&&previous.turn!==turn||
+     previous.cumulative!=null&&cumulative!=null&&previous.cumulative!==cumulative)return false
+  return previous.input===usage.input_tokens&&previous.output===usage.output_tokens&&
+    previous.total===(usage.total_tokens??usage.input_tokens+usage.output_tokens)
+}
+function reasonOf(p,retry){
+  const error=p.error??p
+  const message=[typeof error==='string'?error:error.message,error.codex_error_info,error.code,error.status_code,p.message]
+    .filter(v=>typeof v==='string'||typeof v==='number').join(' ')
+  for(const [pattern,label] of [
+    [/\b429\b|rate.?limit|quota|usage.?limit/i,'额度或频率限制'],[/timed?.?out/i,'请求超时'],
+    [/\b40[13]\b|unauthor/i,'认证或权限错误'],[/context.?length|context.?window/i,'上下文超限'],
+    [/\b5\d\d\b|server.?(error|overload)|internal.?error/i,'服务端错误'],[/disconnect|network|stream|connection|EOF/i,'连接中断']
+  ])if(pattern.test(message))return label
+  return retry?'自动重试':'请求错误'
+}
+// Only structured failure signals qualify. A command can fail during a
+// successful turn. Never infer status from a prompt, command or tool output.
+export function projectIssue(p,activeTurn){
+  if(p.type==='item_completed'){
+    const i=p.item
+    if(i?.status!=='failed'||!Object.hasOwn(toolFailures,i.type))return
+    const row={kind:'tool',reason:toolFailures[i.type],id:issueId(i.id)}
+    if(i.type==='CommandExecution'&&Number.isSafeInteger(i.exit_code))row.exit=i.exit_code
+    return row
+  }
+  if(terminal.has(p.type)&&['cancelled','canceled','interrupted'].includes(p.status))return
+  const retry=!terminal.has(p.type)&&(p.type==='retry'||p.type==='automatic_retry'||p.will_retry===true||p.willRetry===true)
+  if(!['error','stream_error','retry','automatic_retry','turn_failed','task_failed'].includes(p.type)&&
+     !(p.type==='task_complete'&&(p.error||p.status==='failed'))&&
+     !(p.type==='turn_aborted'&&['error','failed'].includes(p.reason)))return
+  const row={kind:retry?'retry':'error',reason:reasonOf(p,retry),
+    id:retry?issueId(p.event_id):issueId(p.turn_id)??activeTurn}
+  if(terminal.has(p.type))row.turnOnly=true
+  return row
+}
+// A failed turn often repeats the request error on its terminal event.
+// Give both the same key. Keep only hashes in the incremental file cursor.
+export function eventOutcome(c,p,t){
+  if(p.type==='task_started')c.activeTurn=issueId(p.turn_id)??issueId('start-'+(c.scope||'')+'-'+t)
+  const issue=projectIssue(p,c.activeTurn)
+  if(p.type==='item_completed'){
+    const i=p.item
+    if(i&&Object.hasOwn(toolFailures,i.type)&&['completed','failed'].includes(i.status)){
+      return {issue,tool:i.status,id:issue?.id??issueId(i.id)}
+    }
+  }
+  if(terminal.has(p.type)){
+    const id=issue?.id??issueId(p.turn_id)??c.activeTurn
+    const cancelled=p.type==='turn_aborted'||['cancelled','canceled','interrupted'].includes(p.status)
+    const turn=issue?'failed':cancelled?'cancelled':'completed'
+    c.activeTurn=undefined
+    return {id,turn,issue}
+  }
+  return {issue}
+}
+// Reuse one validated ID across all requests in the same turn.
+function turnId(cursor,id){
+  if(!id)return null
+  if(id===cursor.turn)return cursor.turn
+  if(typeof id!=='string'||!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))return null
+  cursor.turn=id
+  return id
+}
 function tierOf(value){
   switch(value){
     case 'priority':case 'fast':return 'fast'
@@ -48,31 +130,40 @@ export function quota(limits,t){
   return {t,plan:typeof plan==='string'&&/^[a-z_-]{1,24}$/i.test(plan)?plan:'',windows}
 }
 const cursors=new Map()
+function usageOf(u){
+ if(count(u?.input_tokens)==null||count(u.output_tokens)==null||!u.input_tokens&&!u.output_tokens)return
+ const {input_tokens,output_tokens,service_tier,cache_write_input_tokens,cache_write_tokens,cache_write_tokens_details}=u
+ const input=u.input_tokens_details
+ return {input_tokens,output_tokens,service_tier,cache_write_input_tokens,
+   total_tokens:count(u.total_tokens)??input_tokens+output_tokens,
+   cached_input_tokens:u.cached_input_tokens??input?.cached_tokens,
+   cache_write_tokens:cache_write_tokens??input?.cache_write_tokens,
+   cache_write_tokens_details:cache_write_tokens_details??input?.cache_write_tokens_details,
+   reasoning_output_tokens:u.reasoning_output_tokens??u.output_tokens_details?.reasoning_tokens}
+}
 export function sessionLines(file){
  const st=fs.statSync(file)
  let cursor=cursors.get(file)
  cursors.delete(file)
- if(cursor?.file!==file||cursor.birth!==st.birthtimeMs||cursor.offset>st.size)
- cursor={file,birth:st.birthtimeMs,offset:0,rows:[]}
+ if(cursor?.file!==file||cursor.birth!==st.birthtimeMs||cursor.ino!==st.ino||
+    cursor.size>st.size||cursor.size===st.size&&cursor.mtime!==st.mtimeMs)
+ cursor={file,birth:st.birthtimeMs,ino:st.ino,offset:0,rows:[]}
  cursors.set(file,cursor)
  if(cursors.size>3)cursors.delete(cursors.keys().next().value)
- if(st.size===cursor.offset)return cursor.rows
+ if(st.size===cursor.size)return cursor.rows
  for(const line of completeLines(file,cursor,st.size)){
- if(!line)continue
+ if(!line.length)continue
  const head=line.subarray(0,250).toString()
- if(!/token_usage_record|turn_context|compacted|event_msg|response_item/.test(head))continue
+ if(!line.large&&!/token_usage_record|turn_context|compacted|event_msg|response_item/.test(head))continue
  // Compaction records can contain retained images. Count the event from its header only.
  if(head.split('"payload"',1)[0].match(/"type"\s*:\s*"compacted"/)){
  cursor.rows.push({type:'compacted',payload:{}})
  continue
  }
- if(line.length>131072){
- const timestamp=head.match(/"timestamp":"([^"]+)"/)?.[1],type=head.match(/"payload":\{"type":"([^"]+)"/)?.[1]
- if(timestamp&&type&&type.includes('call'))cursor.rows.push({timestamp,type:'response_item',payload:{type,call_id:head.match(/"call_id":"([^"]+)"/)?.[1]}})
- continue
- }
  let x;try{x=JSON.parse(line.toString())}catch{continue}
+ if(!x||typeof x!=='object')continue
  const p=x.payload||{}
+ const t=Date.parse(x.timestamp)
  if(x.type==='turn_context'){
  cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model:p.model,service_tier:p.service_tier}})
  continue
@@ -83,34 +174,192 @@ export function sessionLines(file){
  continue
  }
  if(x.type==='token_usage_record'){
- const {model,response_id,usage,thread_token_usage,service_tier}=p
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model,response_id,usage,thread_token_usage,service_tier}});continue
+ const {model,response_id,thread_token_usage,service_tier}=p
+ const usage=usageOf(p.usage)
+ if(!usage||!Number.isFinite(t))continue
+ const payload={model,response_id,usage,thread_token_usage,service_tier,turn:turnId(cursor,p.turn_id)}
+ if(!cursor.modern&&matchesLegacy(cursor.legacy,t,usage,thread_token_usage?.total_tokens,cursor.activeTurn)){
+   cursor.legacy.payload.mirrored=true
+   payload.usageAt=cursor.legacy.t
  }
- if(x.type==='compacted'||p.type?.includes('call')||['task_started','task_complete','turn_aborted','error','retry','automatic_retry','token_count'].includes(p.type))
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{type:p.type,call_id:p.call_id,
-   turn:typeof p.turn_id==='string'&&/^[\da-f-]{36}$/i.test(p.turn_id)?p.turn_id.slice(-12):null,
-   duration:count(p.duration_ms),quota:quota(p.rate_limits,Date.parse(x.timestamp)),
-   latest:p.info?.last_token_usage,cumulative:p.info?.total_token_usage,service_tier:p.service_tier??p.info?.service_tier,
-   model_context_window:p.model_context_window||p.info?.model_context_window,time_to_first_token_ms:p.time_to_first_token_ms}})
+ cursor.modern=true
+ cursor.legacy=undefined
+ cursor.legacySeen=undefined
+ cursor.rows.push({type:x.type,timestamp:x.timestamp,payload});continue
  }
+ // Only the client knows when the visible text started. Never tokenize or cache
+ // item.content here. response_item.message is a duplicate without this timing.
+ if(x.type==='event_msg'&&p.type==='item_completed'&&p.item?.type==='AgentMessage'){
+ cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{type:p.type,turn:turnId(cursor,p.turn_id),
+   final:p.item.phase==='final_answer',tokens:count(p.content_token_count),
+   begin:count(p.started_at_ms),end:count(p.completed_at_ms)}})
+ continue
+ }
+ const {issue,turn:outcome,tool,id:outcomeId}=x.type==='event_msg'&&Number.isFinite(t)?eventOutcome(cursor,p,t):{}
+ if(issue||outcome||tool||x.type==='compacted'||typeof p.type==='string'&&p.type.includes('call')||['task_started','token_count'].includes(p.type)){
+ const payload={type:p.type,issue,outcome,tool,outcomeId,call_id:p.call_id,
+   turn:turnId(cursor,p.turn_id),
+   duration:count(p.duration_ms),quota:quota(p.rate_limits,t),
+   latest:usageOf(p.info?.last_token_usage),cumulative:p.info?.total_token_usage,service_tier:p.service_tier??p.info?.service_tier,
+   model_context_window:p.model_context_window||p.info?.model_context_window,time_to_first_token_ms:p.time_to_first_token_ms}
+ const latest=payload.latest,cumulative=count(payload.cumulative?.total_tokens)
+ if(!cursor.modern&&p.type==='token_count'&&latest&&cumulative&&cumulative!==cursor.legacy?.cumulative&&Number.isFinite(t)){
+   const key=legacyKey(cumulative,latest)
+   cursor.legacySeen??=new Set()
+   if(!cursor.legacySeen.has(key)){
+     cursor.legacySeen.add(key)
+     cursor.legacy={payload,t,turn:cursor.activeTurn,cumulative,input:latest.input_tokens,output:latest.output_tokens,total:latest.total_tokens}
+     payload.legacy=true
+   }
+ }
+ cursor.rows.push({type:x.type,timestamp:x.timestamp,payload})
+ }
+ }
+ cursor.size=st.size;cursor.mtime=st.mtimeMs
  return cursor.rows
 }
-// Read complete records only. Keep just the header for oversized tool output and images.
+// A failed command can emit megabytes of output before its status and
+// exit code. Project large JSON records as a stream, discarding contents
+// and unknown subtrees. Never infer status by searching the output text.
+const fields=new Set(('timestamp type turn_id call_id event_id response_id model model_provider_id service_tier '+
+  'reasoning_effort reasoning_tokens originator cwd source other status reason will_retry willRetry exit_code phase id '+
+  'started_at_ms completed_at_ms duration_ms content_token_count model_context_window time_to_first_token_ms '+
+  'error message codex_error_info code status_code input_tokens output_tokens total_tokens reasoning_output_tokens '+
+  'cached_input_tokens cached_tokens cache_write_input_tokens cache_write_tokens ttl_30m_tokens ttl_12h_tokens '+
+  'plan_type window_minutes used_percent resets_at').split(' '))
+const branches=new Set(('payload item error source subagent thread_spawn thread_settings info usage thread_token_usage '+
+  'last_token_usage total_token_usage input_tokens_details output_tokens_details cache_write_tokens_details '+
+  'rate_limits primary secondary').split(' '))
+class Metadata {
+  stack=[]
+  value(token,string=false){
+    const f=this.stack.at(-1)
+    if(!f){
+      if(token!=='{'||this.root)throw Error()
+      this.root=Object.create(null)
+      this.stack.push({object:true,out:this.root,step:'start'})
+      return
+    }
+    if(token==='}'||token===']'){
+      if(f.object!==(token==='}')||!['start','after'].includes(f.step))throw Error()
+      this.stack.pop()
+      return
+    }
+    if(f.step==='after'){
+      if(token!==',')throw Error()
+      f.step='next'
+      return
+    }
+    if(f.step==='colon'){
+      if(token!==':')throw Error()
+      f.step='value'
+      return
+    }
+    if(f.object&&f.step!=='value'){
+      if(!string)throw Error()
+      f.key=f.out&&token.length<128?JSON.parse(token):null
+      f.step='colon'
+      return
+    }
+    f.step='after'
+    const key=f.key
+    if(token==='{'||token==='['){
+      if(this.stack.length>64)throw Error()
+      const object=token==='{'
+      let out
+      if(object&&f.out&&branches.has(key))out=f.out[key]=Object.create(null)
+      this.stack.push({object,out,step:'start'})
+    }else{
+      if(!string&&!/^(?:null|true|false|-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?)$/.test(token))throw Error()
+      if(f.out&&fields.has(key))f.out[key]=JSON.parse(Buffer.from(token,'latin1').toString())
+    }
+  }
+  feed(bytes){
+    if(this.bad)return
+    // latin1 preserves byte boundaries even when a chunk splits a UTF-8 codepoint.
+    const text=bytes.toString('latin1')
+    const symbols=/["\\\x00-\x1f]/g
+    try{
+      for(let i=0;i<text.length;){
+        if(this.string!=null){
+          const start=i
+          if(this.escape){this.escape=false;i++}
+          symbols.lastIndex=i
+          for(;;){
+            const m=symbols.exec(text)
+            if(!m){i=text.length;break}
+            i=symbols.lastIndex
+            if(m[0]==='"')break
+            if(m[0]!=='\\')throw Error()
+            if(i===text.length){this.escape=true;break}
+            symbols.lastIndex=++i
+          }
+          if(this.string.length<4096)this.string+=text.slice(start,Math.min(i,start+4096))
+          if(!this.escape&&text[i-1]==='"'&&symbols.lastIndex){
+            this.value(this.string.length>=4096?'"..."':this.string,true)
+            this.string=null
+          }
+        }else{
+          const ch=text[i++]
+          if(/\s|[{}[\]:,"]/.test(ch)){
+            if(this.literal){this.value(this.literal);this.literal=''}
+            if(ch==='"')this.string='"'
+            else if(!/\s/.test(ch))this.value(ch)
+          }else{
+            this.literal=(this.literal||'')+ch
+            if(this.literal.length>128)throw Error()
+          }
+        }
+      }
+    }catch{this.bad=true}
+  }
+  finish(){
+    const ok=!this.bad&&!this.stack.length&&!this.literal&&this.string==null&&this.root?.type
+    const line=Buffer.from(ok?JSON.stringify(this.root):'')
+    line.large=true
+    return line
+  }
+}
+// Shared by plain files and the Zstandard decoder. Raw chunks may be reused
+// by the next fs.readSync, so only the unfinished suffix needs copying.
+const limit=131072
+export function* splitLines(state,chunk,final=false){
+  state.offset??=0
+  state.length??=0
+  for(let i=0;i<chunk.length||final&&state.length;){
+    const end=chunk.indexOf(10,i),part=chunk.subarray(i,end<0?chunk.length:end)
+    i=end<0?chunk.length:end+1
+    state.length+=part.length
+    if(!state.parser&&state.length>limit){
+      state.parser=new Metadata()
+      for(const b of state.parts||[])state.parser.feed(b)
+      state.parts=null
+    }
+    if(state.parser)state.parser.feed(part)
+    if(end<0&&!final){
+      if(!state.parser)(state.parts??=[]).push(Buffer.from(part))
+      break
+    }
+    const line=state.parser?state.parser.finish():state.parts?Buffer.concat([...state.parts,part],state.length):part
+    state.offset+=state.length+(end<0?0:1)
+    state.parser=state.parts=null
+    state.length=0
+    if(line.length||line.large)yield line
+  }
+}
+// Do not advance the saved cursor beyond an incomplete JSON record.
 export function* completeLines(file,cursor,size){
- const fd=fs.openSync(file,'r'),block=Buffer.alloc(1024*1024)
- let pos=cursor.offset,tail=Buffer.alloc(0),skip=false
+ const fd=fs.openSync(file,'r'),block=Buffer.alloc(1024*1024),state={offset:cursor.offset}
+ let pos=cursor.offset
  try{
  while(pos<size){
  const n=fs.readSync(fd,block,0,Math.min(block.length,size-pos),pos)
  if(!n)break
- const chunk=block.subarray(0,n)
- for(let i=0;i<n;){
- const e=chunk.indexOf(10,i)
- if(e===-1){if(!skip)tail=Buffer.concat([tail,chunk.subarray(i)]);if(tail.length>131072){tail=tail.subarray(0,131073);skip=true};break}
- const line=skip?tail:tail.length?Buffer.concat([tail,chunk.subarray(i,e)]):chunk.subarray(i,e)
- i=e+1;cursor.offset=pos+i;skip=false;tail=Buffer.alloc(0)
+ for(const line of splitLines(state,block.subarray(0,n))){
+ cursor.offset=state.offset
  yield line
  }
+ cursor.offset=state.offset
  pos+=n
  }
  }finally{fs.closeSync(fd)}

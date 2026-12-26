@@ -204,7 +204,7 @@ sealed class PowerTools : ApplicationContext {
         supState.LoginStartUtc = started;
         supState.StartedMonoMs = host.MonoNowMs();
 
-        Trace("event=start version=0.10.9 mode=supervisor paused=" + paused + " watch=" + WatchNew + " login=" + LoginEnabled + " loginConflict=" + ResolveLogin);
+        Trace("event=start version=0.10.10 mode=supervisor paused=" + paused + " watch=" + WatchNew + " login=" + LoginEnabled + " loginConflict=" + ResolveLogin);
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
         icon.MouseUp += delegate(object sender, MouseEventArgs e) {

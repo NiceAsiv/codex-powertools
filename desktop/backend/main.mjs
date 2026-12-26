@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { billing,priceSetting,sessionLines } from './session-lines.mjs'
+import { billing,priceSetting,requestMs,sessionLines } from './session-lines.mjs'
 
 const root=path.resolve(process.env.CODEX_HOME || path.join(os.homedir(),'.codex'),'sessions')
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -43,12 +43,35 @@ function addRoundUsage(round,model,u,limit,p,setting){
   part.cached+=cached;part.written+=written
   part.w30+=w30;part.w12+=w12
 }
+// A completed text item and the immediately following usage record must
+// describe one response. Reject replayed (often 0–1 ms) and ambiguous spans.
+function measureReply(item,usage,cache,model,t){
+  if(!item.final||item.begin==null||item.end==null||item.tokens<32)return
+  const ms=item.end-item.begin
+  if(!requestMs(ms,item.tokens)||t<item.end||t-item.end>1000)return
+  const reasoning=usage.reasoning_output_tokens??usage.output_tokens_details?.reasoning_tokens??0
+  if(!Number.isSafeInteger(usage.output_tokens)||!Number.isSafeInteger(reasoning)||reasoning<0||
+      item.tokens>usage.output_tokens-reasoning)return
+  return {speed:item.tokens*1000/ms,tokens:item.tokens,ms,cache,t:item.end,
+    model:typeof model==='string'?model.slice(0,96):''}
+}
+function replyStats(replies){
+  let tokens=0,ms=0
+  for(const r of replies){tokens+=r.tokens;ms+=r.ms}
+  const rates=replies.map(r=>r.speed).sort((a,b)=>a-b),count=rates.length
+  return {count,avg:ms?tokens*1000/ms:null,peak:rates.at(-1)??null,
+    p95:count>=20?rates[Math.ceil(count*.95)-1]:null,series:replies.slice(-14)}
+}
 export function stats(file,footerLimit=0){
   const seen=new Set(), running=new Set(), series=[]
+  const replies=[],outcomes=new Set(),issues=new Map()
+  let toolFailures=0,toolSuccesses=0,completedTurns=0,failedTurns=0,cancelledTurns=0,turnErrors=0,rejectedTimings=0
+  let turn,item,matched,mixed=false
   const rounds=[]
   let round,setting,turnModel
   let calls=0,errors=0,retries=0,steps=0,turns=0,compact=0,tools=0,elapsed=0,out=0,peak=null
-  let quota,start=0,busy=0,priorTools=0,model,total,last,ttft,window=0,usage,legacyTotal=0,modern=false
+  let quota,start=0,busy=0,priorTools=0,model,last,ttft,window=0,usage
+  let total=0,output=0,thought=0
   function toolTime(t){return tools+(busy?Math.max(0,t-busy):0)}
   function finish(t){tools=toolTime(t);running.clear();busy=0}
   for(const x of sessionLines(file)){
@@ -64,9 +87,10 @@ export function stats(file,footerLimit=0){
       if(p.service_tier!=null)setting=priceSetting(p)
       continue
     }
-    if(x.type==='compacted'){compact++;continue}
+    if(x.type==='compacted'){compact++;item=matched=null;mixed=true;continue}
     if(!Number.isFinite(t)) continue
     if(x.type==='response_item'){
+      if(p.type?.endsWith('_call')){mixed=true;matched=null}
       if(['function_call','custom_tool_call','web_search_call','local_shell_call','image_generation_call'].includes(p.type)) calls++
       if(p.call_id && ['function_call','custom_tool_call'].includes(p.type)){
         if(!running.size) busy=t
@@ -79,33 +103,72 @@ export function stats(file,footerLimit=0){
       if(p.model_context_window>0) window=p.model_context_window
       if(p.type==='token_count' && p.latest?.total_tokens>0){
         usage=p.latest
-        if(!modern && (!p.cumulative?.total_tokens || p.cumulative.total_tokens!==legacyTotal)){
-          legacyTotal=p.cumulative?.total_tokens
-          p={...p,usage,thread_token_usage:p.cumulative}
-        }
+        if(p.legacy&&!p.mirrored)p={...p,usage,thread_token_usage:p.cumulative}
       }
-      if(p.type==='error') errors++
-      if(['retry','automatic_retry'].includes(p.type)) retries++
+      const resultId=p.outcomeId&&(p.tool?'tool-':'turn-')+p.outcomeId
+      if(p.tool){
+        if(resultId&&outcomes.has(resultId))continue
+        if(resultId)outcomes.add(resultId)
+        if(p.tool==='failed')toolFailures++
+        else toolSuccesses++
+        continue
+      }
+      if(p.issue){
+        const {kind,id,turnOnly}=p.issue
+        const key=id&&kind+id
+        if(!key||!issues.has(key)){
+          if(key)issues.set(key,turnOnly)
+          if(kind==='retry')retries++
+          else if(turnOnly)turnErrors++
+          else errors++
+        }else if(!turnOnly&&issues.get(key)){
+          // A delayed explicit error supersedes a terminal-only marker.
+          issues.set(key,false)
+          turnErrors--;errors++
+        }
+        item=matched=null;mixed=true
+      }
       if(p.type==='task_started'){
         finish(t);turns++;start=t;priorTools=tools
-        round=p.turn?{key:p.turn,start:t,input:0,output:0,cached:0,requests:0}:null
+        turn=p.turn;item=matched=null;mixed=false
+        round=turn?{key:turn.slice(-12),start:t,input:0,output:0,cached:0,requests:0}:null
       }
-      if(['task_complete','turn_aborted'].includes(p.type)){
+      if(p.type==='item_completed'){
+        if(item||running.size||!turn||turn!==p.turn||p.begin<start||p.end>t)mixed=true
+        item=p;matched=null
+      }
+      if(p.outcome){
+        const duplicate=resultId&&outcomes.has(resultId)
+        if(resultId)outcomes.add(resultId)
+        if(!duplicate){
+          if(p.outcome==='completed')completedTurns++
+          else if(p.outcome==='failed')failedTurns++
+          else cancelledTurns++
+        }
+        if(turn&&p.turn&&turn!==p.turn)continue
         finish(t);start=0
-        if(p.type==='task_complete'){
+        if(p.outcome==='completed'&&!duplicate){
           ttft=p.time_to_first_token_ms
-          if(round&&(!p.turn||round.key===p.turn)){
+          // Commit only once the turn is complete. Tool requests and cancelled
+          // or partially written turns must leave the last good sample alone.
+          if(matched&&turn===p.turn&&t>=matched.t)replies.push(matched)
+          if(round&&(!p.turn||turn===p.turn)){
             round.duration=p.duration??Math.max(0,t-round.start)
             rounds.push(round)
           }
         }
-        round=null
+        round=turn=item=matched=null;mixed=false
       }
     }
-    if(x.type==='token_usage_record')modern=true
     if(!p.usage||(p.response_id&&seen.has(p.response_id))) continue
     if(p.response_id)seen.add(p.response_id)
-    model=p.model||model;total=p.thread_token_usage;last=usage=p.usage;steps++
+    model=p.model||model;last=usage=p.usage;steps++
+    // A restored thread can rewind its cumulative counter. Keep the same
+    // historical usage as the dashboard, independent of the current context.
+    total+=last.total_tokens
+    output+=last.output_tokens
+    if(!Number.isSafeInteger(last.reasoning_output_tokens)||last.reasoning_output_tokens<0)thought=null
+    else if(thought!==null)thought+=last.reasoning_output_tokens
     if(round){
       if(footerLimit>0)addRoundUsage(round,p.model||turnModel,last,footerLimit,p,setting)
       round.input+=last.input_tokens||0
@@ -113,16 +176,26 @@ export function stats(file,footerLimit=0){
       round.cached+=last.cached_input_tokens??last.input_tokens_details?.cached_tokens??0
       round.requests++
     }
-    const ms=start?t-start-(toolTime(t)-priorTools):0
-    const speed=ms>=100 && ms<3600000 && last.output_tokens>0?last.output_tokens*1000/ms:null
+    const at=p.usageAt??t
+    const ms=start?at-start-(toolTime(at)-priorTools):0
+    const speed=requestMs(ms,last.output_tokens)?last.output_tokens*1000/ms:null
     if(speed!=null){elapsed+=ms;out+=last.output_tokens;peak=Math.max(peak||0,speed)}
-    series.push({speed,cache:last.input_tokens>0?last.cached_input_tokens/last.input_tokens*100:null,tokens:last.output_tokens,t})
-    start=t;priorTools=toolTime(t)
+    else if(ms>0&&last.output_tokens>0)rejectedTimings++
+    const cached=last.cached_input_tokens??last.input_tokens_details?.cached_tokens
+    const cache=last.input_tokens>0&&Number.isSafeInteger(cached)&&cached>=0&&cached<=last.input_tokens?cached/last.input_tokens*100:null
+    if(series.length===14)series.shift()
+    series.push({speed,cache,tokens:last.output_tokens,t})
+    matched=item&&!mixed&&x.type==='token_usage_record'&&p.turn===turn&&p.response_id
+      ?measureReply(item,last,cache,p.model||turnModel,t):null
+    item=null;mixed=false
+    start=at;priorTools=toolTime(at)
   }
   if(!last || !window) return null
   return {window,usage,quota,rounds:rounds.slice(-250),model:typeof model==='string'?model.slice(0,96):'',last:last.total_tokens,
-    total:total?.total_tokens,output:total?.output_tokens,thought:total?.reasoning_output_tokens,
-    turns,compact,tools,elapsed,ttft,steps,calls,errors,retries,avg:elapsed?out*1000/elapsed:null,peak,series:series.slice(-14)}
+    total,output,thought,
+    turns,completedTurns,failedTurns,cancelledTurns,compact,tools,elapsed,ttft,steps,calls,errors,turnErrors,retries,
+    toolSuccesses,toolFailures,rejectedTimings,avg:elapsed?out*1000/elapsed:null,peak,series,
+    body:replyStats(replies)}
 }
 
 // Tokenizer weights live in a disposable worker, only on context popover requests.

@@ -67,7 +67,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       const before=detail,open=contextOpen()
       const compatible=data?.w===w&&before.speed?.compact===stats.compact&&before.speed?.model===stats.model
       const same=compatible&&data.used===used&&before.speed.steps===stats.steps
-      data={key:revision,used,w,p:used/w*100,last:stats.usage,series:stats.series}
+      data={key:revision,used,w,p:used/w*100,last:stats.usage}
       detail={speed:stats}
       // Hold one coherent frame during an update. Never pair old category
       // counts with a new denominator or carry them past a compaction.
@@ -91,24 +91,24 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   sync()
   if(carry&&carry.selected===selected){
     data=carry.data;detail=carry.detail;report=carry.report
-    report?.sessions.forEach(s=>{if(!projectIds.has(s.project))projectIds.set(s.project,projectIds.size+1)})
+    if(report)indexProjects(report.sessions)
     releaseInfo=carry.releaseInfo;updateCommand=carry.updateCommand
     update()
-    if(carry.open)openDashboard(carry.tab,carry.group)
+    if(carry.open)openDashboard(carry.tab,carry.group,carry.settings)
   }
   queueHistory()
   return {
     locale,language:()=>prefs.language,
     snapshot(){
-      if(modal&&(editing||modal.querySelector('.import:not([hidden]) textarea')?.value))return false
-      return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group}
+      if(modal&&editing)return false
+      return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group,settings:settingsState()}
     },
-    version:'0.10.9',uiRevision:16,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
+    version:'0.10.10',uiRevision:20,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
     probe(){
       sync()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
       const reading=contextOpen()
-      return {id:selected,report:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want&&reading,contextOpen:reading,
+      return {id:selected,report:decoding===reportId?0:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want&&reading,contextOpen:reading,
         locale,detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },

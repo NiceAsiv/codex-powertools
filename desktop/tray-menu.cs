@@ -152,7 +152,7 @@ namespace PanelUI {
             badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Center);
             Add(header,badge,10);
             Add(header,Text("PowerTools",15,600,fg),46);
-            string version = "v0.10.9";
+            string version = "v0.10.10";
             try {
                 var info = File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"cache","release.txt"));
                 if (info.Length == 3 && info[0] == version && System.Text.RegularExpressions.Regex.IsMatch(info[1],@"^v\d+\.\d+\.\d+$")) version = info[1];

@@ -20,6 +20,7 @@
       trigger.className='pick-btn'
       trigger.dataset.picker=select.dataset.filter||select.dataset.pref
       trigger.setAttribute('aria-haspopup','listbox')
+      if(select.hasAttribute('aria-describedby'))trigger.setAttribute('aria-describedby',select.getAttribute('aria-describedby'))
       trigger.setAttribute('aria-expanded','false')
       const showValue=()=>{
         const label=select.selectedOptions[0]?.textContent||name

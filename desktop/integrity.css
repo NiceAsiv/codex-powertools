@@ -1,0 +1,37 @@
+.workspace .integrity summary{
+  display:grid;grid-template-columns:1fr repeat(3,minmax(0,1fr)) 16px;
+  gap:12px;padding:14px 20px;border-radius:var(--round);overflow-wrap:anywhere
+}
+.integrity summary:hover{background:color-mix(in srgb,var(--rail) 48%,transparent)}
+.integrity summary>svg{width:16px;height:16px;color:var(--sub)}
+.integrity[open] summary>svg{transform:rotate(90deg)}
+.integrity .index-state,.integrity .result-rate{display:grid;gap:3px}
+.integrity .result-rate{grid-template-columns:auto 1fr;column-gap:10px;align-items:baseline}
+.integrity .result-rate small:first-child{grid-column:1/-1}
+.integrity-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:16px 20px 20px;border-top:1px solid var(--rule)}
+.integrity-body section{display:grid;gap:8px 20px;align-content:start;overflow-wrap:anywhere}
+.integrity-body section:last-child{grid-template-columns:repeat(2,minmax(0,1fr))}
+.integrity-body section>b,.integrity-body section>small{grid-column:1/-1}
+.integrity-body section>b{margin-bottom:4px}
+.integrity-body section>div{display:flex;justify-content:space-between;gap:8px;color:var(--sub);font-size:13px}
+.integrity-body div>b{color:var(--fg);font-weight:500;text-align:right}
+.integrity-body section>small{margin-top:6px}
+@container pt (max-width:900px){
+  .integrity .result-rate{grid-template-columns:1fr}
+  .integrity-body{grid-template-columns:minmax(0,1fr)}
+}
+@container pt (max-width:660px){
+  .workspace .integrity summary{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;padding:14px}
+  .integrity .index-state{grid-column:1/-1;grid-row:1;display:flex;align-items:baseline;gap:10px;padding-right:20px;flex-wrap:wrap}
+  .integrity summary>svg{grid-column:3;grid-row:1;justify-self:end;align-self:center}
+  .integrity-body{padding:14px;gap:18px}
+}
+@container pt (max-width:480px){
+  .integrity-body section:last-child{grid-template-columns:minmax(0,1fr)}
+  .integrity-body section>div{flex-wrap:wrap;row-gap:2px}
+  .workspace .integrity summary{grid-template-columns:minmax(0,1fr)}
+  .integrity summary>svg{grid-column:1}
+  .integrity .result-rate{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center}
+  .integrity .result-rate small:first-child{grid-column:1}
+  .integrity .result-rate small:last-child{text-align:right}
+}

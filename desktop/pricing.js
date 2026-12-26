@@ -13,7 +13,7 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
   }
   const savedRates=stored(officialKey)
   let official=validRates(savedRates)&&savedRates.checked>=bundledRates.checked?savedRates:bundledRates
-  let priceId=0,priceError=false,editing=false,manualRefresh=false,priceBand='short',priceTier='standard'
+  let priceId=0,priceError=false,editing=false,manualRefresh=false
   let nextPricingCheck=official.checked+86400000
   // Keep existing overrides on Standard. An edit only replaces the selected tier.
   const rateKey=tier=>'codex-powertools.prices.v1'+(tier==='standard'?'':'.'+tier)
@@ -74,6 +74,11 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
     priceError=false;manualRefresh=manual
     if(manual)paint()
   }
+  function repriceHistory(){
+    for(const r of report?.rows||[])r.cost=charge(r)
+    roundCache?.labels.clear()
+    if(prefs.enabled&&prefs.footer)renderRounds()
+  }
   function receivePricing(id,payload){
     if(id!==priceId||!id)return
     priceId=0
@@ -81,9 +86,8 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
     nextPricingCheck=Date.now()+(priceError?3600000:86400000)
     if(!priceError){
       official=payload
-      roundCache=null
       try{localStorage.setItem(officialKey,JSON.stringify(payload))}catch{}
-      for(const r of report?.rows||[])r.cost=charge(r)
+      repriceHistory()
     }
     if(modal?.open&&!editing&&tab!=='settings'){
       if(tab==='prices'||!priceError)repaintWhenIdle()
@@ -101,15 +105,45 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
       ${group(tx('上下文长度'),{short:tx('短'),long:tx('长')},priceBand,'band')}
     </div>`
   }
+  function draftNotice(){
+    const labels=tierLabels()
+    return priceDrafts.size?tx('未保存的单价')+' · '+[...priceDrafts.keys()].map(k=>labels[k]).join(' / '):''
+  }
+  function editLabel(){
+    if(!editing)return tx('自定义单价')
+    return priceDrafts.has(priceTier)?tx('放弃本档修改'):tx('取消编辑')
+  }
+  function togglePriceEditor(){
+    if(editing)priceDrafts.delete(priceTier)
+    editing=!editing
+    paint(true)
+  }
+  function rememberPrice(el){
+    if(!editing)return
+    el.setCustomValidity('')
+    const {rate:m,column}=el.dataset
+    const saved=overrides.get(priceTier).get(m)
+    const draft=priceDrafts.get(priceTier)??new Map()
+    const row=draft.get(m)??Array.from({length:5},(_,i)=>String(saved?.[i]??''))
+    row[+column]=el.value
+    if(row.every((v,i)=>v===String(saved?.[i]??'')))draft.delete(m)
+    else draft.set(m,row)
+    if(!!draft.size===priceDrafts.has(priceTier))return
+    if(draft.size)priceDrafts.set(priceTier,draft)
+    else priceDrafts.delete(priceTier)
+    modal.querySelector('[data-drafts]').textContent=draftNotice()
+    modal.querySelector('[data-edit-prices]').textContent=editLabel()
+  }
   function pricePage(){
-    const labels=tierLabels(),prices=overrides.get(priceTier)
+    const labels=tierLabels(),prices=overrides.get(priceTier),draft=priceDrafts.get(priceTier)
     const used=new Set(report.rows.filter(included).map(r=>r.model))
-    const models=[...new Set([...used,...prices.keys(),...Object.keys(catalog(priceTier))])]
+    const models=[...new Set([...used,...prices.keys(),...(draft?.keys()||[]),...Object.keys(catalog(priceTier))])]
     const local=m=>officialRate(m,priceTier)
     const rateFor=bands=>priceBand==='long'&&bands?.long?bands.long:bands?.short
-    const head=`<div class="line filters"><div><b>${tx('每百万 Token 单价 (')}${editing?'USD':currencyCode()})</b><small class="sync-info ${priceError?'bad':''}">${priceError?tx('更新失败 · 保留上次价格'):'OpenAI'} · ${labels[priceTier]} · ${stamp(official.checked,true)}${!editing&&displayCNY()?' · 1 USD = '+prefs.fx+' CNY':''}</small></div>
+    const head=`<div class="line filters"><div><b>${tx('每百万 Token 单价 (')}${editing?'USD':currencyCode()})</b><small class="sync-info ${priceError?'bad':''}">${priceError?tx('更新失败 · 保留上次价格'):'OpenAI'} · ${labels[priceTier]} · ${stamp(official.checked,true)}${!editing&&displayCNY()?' · 1 USD = '+prefs.fx+' CNY':''}</small>
+      <small class="caution" data-drafts aria-live="polite">${draftNotice()}</small></div>
       <div class="actions">${!editing?`<button class="pill" data-reprice ${priceId?'disabled':''}>${ico('arrow-clockwise')}${priceId?tx('正在更新'):tx('重新拉取价格')}</button>`:''}
-      <button class="pill" data-edit-prices>${editing?tx('取消编辑'):tx('自定义单价')}</button></div></div>`
+      <button class="pill" data-edit-prices>${editLabel()}</button></div></div>`
     const units=[tx('输入'),tx('输出'),tx('缓存读取'),tx('写入 30 分钟'),tx('写入 12 小时')]
     const priceTable=(rows,kind)=>`<div class="sheet scroll-x"><table class="${kind}">
       <thead><tr>${[tx('模型'),...units.slice(0,2)].map(k=>`<th scope="col" rowspan="2">${k}</th>`).join('')}
@@ -117,9 +151,10 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
         <tr>${units.slice(2).map(k=>`<th scope="col">${k}</th>`).join('')}</tr></thead>
       <tbody>${rows}</tbody></table></div>`
     if(editing){
-      const editRow=m=>`<tr><td>${esc(modelLabel(m))}</td>${units.map((k,j)=>`<td data-unit="${k}"><input type="number" aria-label="${esc(modelLabel(m))} ${k}" min="0" max="10000000" step="any" data-rate="${esc(m)}" data-column="${j}" value="${prices.get(m)?.[j]??''}" placeholder="${rateFor(local(m))?.[j]??'—'}"></td>`).join('')}</tr>`
-      return head+`<form data-prices>${priceTable(models.map(editRow).join(''),'rates')}
-        <div class="line filters"><small>${prefs.basis==='official'?tx('当前仅按官方价估算。要应用自定义单价，请在统计与增强中更改费用估算口径。'):tx('自定义单价仅用于所选速度，长短上下文共用整行单价。')}${tx('留空整行恢复官方价，免费项填 0。')}</small><button class="primary" type="submit">${tx('保存单价')}</button></div></form>`
+      // Number inputs silently expose incomplete numbers such as "1e" as blanks.
+      const editRow=m=>`<tr><td>${esc(modelLabel(m))}</td>${units.map((k,j)=>`<td data-unit="${k}"><input type="text" inputmode="decimal" autocomplete="off" aria-label="${esc(modelLabel(m))} ${k}" data-rate="${esc(m)}" data-column="${j}" value="${esc(draft?.get(m)?.[j]??prices.get(m)?.[j]??'')}" placeholder="${rateFor(local(m))?.[j]??'—'}"></td>`).join('')}</tr>`
+      return head+priceSelectors(labels)+`<form data-prices>${priceTable(models.map(editRow).join(''),'rates')}
+        <div class="line filters"><small>${prefs.basis==='official'?tx('当前仅按官方价估算。要应用自定义单价，请在「用量与费用」中更改费用估算口径。'):tx('自定义单价仅用于所选速度，长短上下文共用整行单价。')}${tx('留空整行恢复官方价，免费项填 0。')}</small><button class="primary" type="submit">${tx('保存单价')}</button></div></form>`
     }
     const rateRow=m=>{
       const bands=local(m),custom=customRate(m,priceTier)
@@ -145,13 +180,20 @@ const standardUrl='https://developers.openai.com/api/docs/pricing'
     for(const el of form.querySelectorAll('[data-rate]')){
       const m=el.dataset.rate
       if(!el.value)continue
+      const value=Number(el.value)
+      if(!/^(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(el.value)||!num(value)||value>1e7||
+          value===0&&/[1-9]/.test(el.value.split(/e/i)[0])){
+        el.setCustomValidity(tx('请输入 0 到 10,000,000 之间的单价，或留空。'))
+        el.reportValidity()
+        return
+      }
       if(!next.has(m))next.set(m,[null,null,null,null,null])
-      next.get(m)[+el.dataset.column]=el.valueAsNumber
+      next.get(m)[+el.dataset.column]=value
     }
     try{localStorage.setItem(rateKey(priceTier),JSON.stringify(Object.fromEntries(next)))}catch{return notice(tx('未能保存单价'))}
     overrides.set(priceTier,next)
-    roundCache=null
-    for(const r of report.rows)r.cost=charge(r)
+    priceDrafts.delete(priceTier)
+    repriceHistory()
     editing=false
     paint(true)
     notice(tx('单价已保存'))

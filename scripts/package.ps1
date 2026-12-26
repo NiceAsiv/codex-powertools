@@ -13,6 +13,10 @@ node desktop/build.mjs
 if($LASTEXITCODE){throw 'Desktop build failed'}
 node desktop/test-log.mjs
 if($LASTEXITCODE){throw 'Desktop usage tests failed'}
+node desktop/test-history.mjs
+if($LASTEXITCODE){throw 'Desktop history tests failed'}
+node desktop/test-integrity.mjs
+if($LASTEXITCODE){throw 'Desktop integrity tests failed'}
 node desktop/test-detection.mjs
 if($LASTEXITCODE){throw 'Desktop model detection tests failed'}
 $source=(Resolve-Path -LiteralPath desktop/dist).Path

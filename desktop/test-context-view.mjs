@@ -124,6 +124,34 @@ try{
     assert.deepEqual(state.heights,[state.original])
     assert.equal(state.tops.length,1)
     assert.ok(state.bound&&state.fits&&state.isolated&&state.scroll>0,JSON.stringify(state))
+    const speed=await page.evaluate(()=>{
+      const id=pt.probe().id,chip=host.querySelector('.chip.speed')
+      const feed=(n,body)=>pt.receive(id,'request-'+n,{...stats,steps:n,body,series:[{speed:900+n,cache:0}]})
+      feed(1,undefined)
+      const empty=chip.textContent
+      chip.click()
+      const blank=!box.querySelector('.plot')&&!box.innerText.includes('901.0')
+      feed(2,stats.body)
+      const values=new Set()
+      for(let i=3;i<=24;i++){
+        feed(i,stats.body)
+        values.add(chip.textContent)
+        if(!box.querySelector('.micro').innerText.includes('94.9%'))throw Error('Cache follows tool')
+      }
+      const collapsed=box.innerText
+      box.querySelector('.more summary').click()
+      const expanded=box.innerText
+      feed(25,{...stats.body,series:[{...stats.body.series.at(-1),speed:72.9}]})
+      return {empty,blank,values:[...values],collapsed,expanded,next:chip.textContent,
+        open:box.querySelector('.more').open,plotted:box.querySelector('.plot').ariaValueMax}
+    })
+    assert.match(speed.empty,/^—/)
+    assert.ok(speed.blank)
+    assert.deepEqual(speed.values,['146.3 tok/s'])
+    assert.ok(!speed.collapsed.includes('924.0')&&speed.expanded.includes('924.0 tok/s'))
+    assert.ok(speed.expanded.includes(lang==='en-US'?'Last request rate':'最近请求吞吐量'))
+    assert.equal(speed.next,'72.9 tok/s')
+    assert.ok(speed.open&&speed.plotted==='1')
     assert.deepEqual(errors,[])
     console.log('OK:',width,height,lang,'24 updates, height',state.original,'focus, scroll, pin, compaction, thread isolation')
     await page.close()
@@ -177,7 +205,7 @@ try{
     assert.deepEqual(ramp.slice(5,8),[ramp[4],ramp[4],green])
     await page.locator('[data-powertools-entry]').click()
     await page.locator('[data-tab=settings]').click()
-    await page.locator('[data-group=stats]').click()
+    await page.locator('[data-group=bar]').click()
     const preview='.demo-bar span:first-child'
     assert.equal(await color(preview),ramp[8])
     await page.locator('[data-pref=threshold]').fill('82')

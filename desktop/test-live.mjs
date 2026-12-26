@@ -4,11 +4,12 @@ import assert from 'node:assert/strict'
 import {desktopPages} from './backend/targets.mjs'
 const port=Number(process.argv[2]),mode=process.argv[3]
 assert(Number.isInteger(port)&&port>0&&port<65536)
-assert(['check','panel','probe','history'].includes(mode))
+assert(['check','panel','probe','history','settings','issues'].includes(mode))
+const openPanel=['panel','history','settings','issues'].includes(mode)
 const list=await (await fetch('http://127.0.0.1:'+port+'/json/list',{redirect:'error',signal:AbortSignal.timeout(4000)})).json()
 const targets=desktopPages(list)
 assert(targets.length,'No Codex desktop page')
-async function inspect(panel,layout,history,prices,updates){
+async function inspect(panel,layout,history,prices,updates,issues){
   const q=s=>document.querySelector(s)
   const visible=e=>{
     const r=e?.getBoundingClientRect()
@@ -19,8 +20,11 @@ async function inspect(panel,layout,history,prices,updates){
   const btn=bar?.querySelector('.chip.context'),speed=bar?.querySelector('.chip.speed')
   const dashboard=()=>q('[data-powertools-shell]')?.shadowRoot?.querySelector('.workspace')
   const pt=globalThis.__codexPowerTools
-  const control=q('[data-composer-navigation-target="reasoning"]')
   const footer=slot?.closest('[data-composer-footer-responsive]')
+  // The desktop app may keep a hidden composer mounted. Resolve the model
+  // in the same visible footer as the plugin, just as the adapter does.
+  const control=[...footer?.querySelectorAll('[data-composer-navigation-target="reasoning"]')||[]].find(visible)||
+    [...footer?.querySelectorAll('button')||[]].find(b=>visible(b)&&/GPT|模型|model|Astra/i.test(b.innerText+' '+b.ariaLabel))
   const area=q('[data-powertools-inline]')
   const right=[...footer?.querySelectorAll('button,[data-composer-navigation-target="send"]')||[]]
     .filter(el=>el!==control&&visible(el)&&el.getBoundingClientRect().left>=control?.getBoundingClientRect().right-1)
@@ -36,7 +40,11 @@ async function inspect(panel,layout,history,prices,updates){
     return {width:innerWidth,scale:devicePixelRatio,footer:rect(footer),model:rect(control),context:rect(btn),speed:rect(speed),
       actions:right.map(rect),beforeActions,separate,numbers:[numberShown(btn),numberShown(speed)],unit:visible(speed?.querySelector('.unit'))}
   }
-  const result={version:pt?.version||null,hidden:document.hidden,
+  const probe=pt?.probe?.()
+  const result={version:pt?.version||null,uiRevision:pt?.uiRevision,hidden:document.hidden,panelOpen:!!dashboard(),
+    localSession:!!probe?.id,paused:!!probe?.paused,
+    home:[...document.querySelectorAll('[data-codex-composer-root][data-composer-placement=home]')].some(visible),
+    timedReply:!!speed&&/(最近正文速度|Latest reply speed) \d+\.\d tok\/s/.test(speed.ariaLabel),
     nextToPlugins:!!entry?.previousElementSibling?.matches('[data-sidebar-destination="builtin:skills"],[data-sidebar-destination="builtin:plugins"]'),
     pluginsVisible:visible(entry?.previousElementSibling),
     turnKeyAvailable:[...document.querySelectorAll('[data-content-search-turn-key]')].some(el=>/[a-f\d]{8}-(?:[a-f\d]{4}-){3}([a-f\d]{12})/i.test(el.dataset.contentSearchTurnKey)),
@@ -47,8 +55,8 @@ async function inspect(panel,layout,history,prices,updates){
     entries:document.querySelectorAll('[data-powertools-entry]').length,entryVisible:visible(entry),
     inNav:!!entry?.closest('[data-sidebar-nav-list],nav,aside'),slots:document.querySelectorAll('[data-powertools-slot]').length,
     slotVisible:visible(area),contextVisible:numberShown(btn),percent:!!btn&&/\d+(\.\d+)?%/.test(btn.textContent),
-    speedVisible:numberShown(speed),beforeActions,separate,unit:visible(speed?.querySelector('.unit')),loaded:!!pt?.probe?.().revision,
-    revisionTime:Number(pt?.probe?.().revision?.split(':')[0])||0}
+    speedVisible:numberShown(speed),beforeActions,separate,unit:visible(speed?.querySelector('.unit')),loaded:!!probe?.revision,
+    revisionTime:Number(probe?.revision?.split(':')[0])||0}
   // Only use our own temporary panel. Leave another already-open panel alone.
   if(panel&&!document.hidden&&entry&&pt&&!dashboard()&&!document.querySelector('dialog[open]')){
     let opened
@@ -58,6 +66,41 @@ async function inspect(panel,layout,history,prices,updates){
       const page=opened=dashboard()
       result.open=visible(page)
       result.tabs=page?.querySelectorAll('nav [data-tab]').length
+      if(issues){
+        for(let i=0;i<150&&dashboard()===page&&!page.querySelector('[data-integrity]');i++)await new Promise(ok=>setTimeout(ok,100))
+        result.integrity=page.querySelectorAll('[data-integrity] .result-rate').length===3
+        page.querySelector('[data-tab=errors]')?.click()
+        for(let i=0;i<300&&dashboard()===page&&
+          (pt.probe().report||page.querySelector('[data-indexing]'));i++)await new Promise(ok=>setTimeout(ok,100))
+        if(dashboard()!==page||!page.querySelector('[data-tab=errors][aria-current=page]'))return result
+        const counts=()=>Object.fromEntries(Array.from(page.querySelectorAll('[data-issue]'),b=>
+          [b.dataset.issue||'all',Number(b.querySelector('b').textContent.replace(/\D/g,''))]))
+        result.indexed=!page.querySelector('[data-indexing]')&&!pt.probe().report
+        result.defaultIssues=counts()
+        const range=page.querySelector('[data-filter=range]')
+        if(range){
+          range.value='all';range.dispatchEvent(new Event('change',{bubbles:true}))
+          result.allIssues=counts()
+          page.querySelector('[data-issue-view=detail]')?.click()
+          result.filtered=['error','turn','retry','connection','tool'].every(k=>{
+            page.querySelector('[data-issue='+k+']')?.click()
+            return !!page.querySelector('[data-issue='+k+'][aria-pressed=true]')&&
+              page.querySelectorAll('tbody tr').length===Math.min(40,result.allIssues[k])
+          })
+          page.querySelector('[data-issue=""]')?.click()
+          page.querySelector('[data-issue-view=grouped]')?.click()
+          result.grouping=!!page.querySelector('[data-issue-view=grouped][aria-pressed=true]')
+          const first=page.querySelector('[data-chain] summary')
+          if(first){
+            first.click()
+            result.grouping&&=!!page.querySelector('[data-chain][open] small')
+            first.click()
+          }
+          result.groups=Number(page.querySelector('.pager small')?.textContent.match(/[\d,]+/)?.[0].replaceAll(',','')||0)
+          result.grouping&&=result.groups<=result.allIssues.all
+        }
+        return result
+      }
       if(history){
         result.immediate=!!page.querySelector('.tiles')
         for(let n=0;n<750&&dashboard()===page&&!page.querySelector('.tiles')&&pt.probe().report;n++)await new Promise(ok=>setTimeout(ok,20))
@@ -113,6 +156,15 @@ async function inspect(panel,layout,history,prices,updates){
       }
       page?.querySelector('[data-tab="settings"]')?.click()
       result.settings=!!page?.querySelector('input[data-pref=enabled]')
+      if(result.settings&&page.querySelector('.settings-rail')){
+        result.settingsGroups=page.querySelectorAll('.settings-links [data-group]').length
+        page.querySelector('[data-group=bar]')?.click()
+        result.barSettings=!!page.querySelector('[data-pref=speed]')&&!!page.querySelector('[data-pref=context]')
+        const field=page.querySelector('[data-find=settings]')
+        field.value='tok/s';field.dispatchEvent(new Event('input',{bubbles:true}))
+        result.speedSearch=!!page.querySelector('[data-pref=speed]')&&!page.querySelector('[data-reset]')
+        page.querySelector('[data-clear-settings]')?.click()
+      }
       if(updates&&dashboard()===page){
         page.querySelector('[data-group=system]')?.click()
         const check=page.querySelector('[data-update=check]')
@@ -124,7 +176,7 @@ async function inspect(panel,layout,history,prices,updates){
         result.autoInstall=pt.probe().updates?.autoInstall
       }
       if(history&&dashboard()===page){
-        page.querySelector('[data-group=stats]')?.click()
+        page.querySelector('[data-group=model]')?.click()
         const start=page.querySelector('[data-detect=start]')
         result.detectionEntry=!!start
         result.hasLocale=['zh','en'].includes(pt.probe().locale)
@@ -133,7 +185,10 @@ async function inspect(panel,layout,history,prices,updates){
           result.detectionReply=!!pt.probe().detect?.seen
           result.targetReady=page.querySelector('[data-detect=start]')?.disabled===false
         }
-        result.statsSettings=['review','agent','cli','mask','currency','basis','writeTTL','overviewQuota','iconsOnly'].every(k=>!!page.querySelector('[data-pref='+k+']'))
+        page.querySelector('[data-group=stats]')?.click()
+        const usage=['review','agent','cli','mask','currency','basis','writeTTL','overviewQuota'].every(k=>!!page.querySelector('[data-pref='+k+']'))
+        page.querySelector('[data-group=bar]')?.click()
+        result.statsSettings=usage&&['context','speed','iconsOnly','popoverCharts'].every(k=>!!page.querySelector('[data-pref='+k+']'))
       }
     }finally{if(opened&&dashboard()===opened)opened.querySelector('[data-close]')?.click();result.closed=!dashboard()}
   }
@@ -146,7 +201,7 @@ for(const tab of targets){
     const report=await new Promise((ok,fail)=>{
       const timer=setTimeout(()=>fail(Error('No response')),37000);timer.unref()
       ws.onerror=()=>fail(Error('Codex not reachable'))
-      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+['panel','history'].includes(mode)+','+(process.argv.includes('--layout'))+','+(mode==='history')+','+process.argv.includes('--refresh-prices')+','+process.argv.includes('--check-updates')+')',returnByValue:true,awaitPromise:true}}))
+      ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:'('+inspect+')('+openPanel+','+(process.argv.includes('--layout'))+','+(mode==='history')+','+process.argv.includes('--refresh-prices')+','+process.argv.includes('--check-updates')+','+(mode==='issues')+')',returnByValue:true,awaitPromise:true}}))
       ws.onmessage=e=>{
         const msg=JSON.parse(e.data)
         if(msg.id!==1)return
@@ -156,12 +211,24 @@ for(const tab of targets){
       }
     })
     console.log(JSON.stringify(report))
+    if(mode==='issues'){
+      if(report.indexed&&report.filtered&&report.grouping&&report.integrity&&report.closed&&report.open)passed=true
+      continue
+    }
+    // Settings also work on the home screen, before a local thread exists.
+    // Keep the full composer checks for the existing check/panel/history modes.
+    if(mode==='settings'){
+      if(report.entries===1&&report.inNav&&report.open&&report.settings&&report.tabs===6&&
+        report.settingsGroups===6&&report.barSettings&&report.speedSearch&&report.closed)passed=true
+      continue
+    }
     if(report.entries===1&&report.inNav&&report.slots===1&&report.slotVisible&&report.contextVisible&&report.percent&&report.loaded&&
       report.speedVisible&&(report.beforeActions||report.separate)
       &&(report.entryVisible||report.nextToPlugins&&!report.pluginsVisible)
       &&(mode!=='history'||report.history&&report.fits&&report.requests&&report.filtered&&report.cacheFilter&&report.globalScope&&report.sourceFilter&&report.sessionFilter&&report.statsSettings&&report.detectionReply)
       &&(!process.argv.includes('--refresh-prices')||report.fetched&&report.hasPrices&&report.picker&&report.immediate)
       &&(!process.argv.includes('--check-updates')||report.checked)
+      &&(!['panel','history'].includes(mode)||report.uiRevision<18||report.settingsGroups===6&&report.barSettings&&report.speedSearch)
       &&(!['panel','history'].includes(mode)||(report.open&&report.settings&&report.tabs===6&&report.closed)))passed=true
   }finally{ws.close()}
 }
