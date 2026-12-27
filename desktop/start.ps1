@@ -9,8 +9,9 @@ Set-Location -LiteralPath $PSScriptRoot
 $state=Join-Path $PSScriptRoot 'launcher.status'
 $enabled=Join-Path $PSScriptRoot 'launcher.enabled'
 $loginFlag=Join-Path $PSScriptRoot 'launch-at-login.enabled'
-$conflictFlag=Join-Path $PSScriptRoot 'login-conflict.enabled'
+$conflictFlag=Join-Path $PSScriptRoot 'login-force.enabled'
 $watchFlag=Join-Path $PSScriptRoot 'new-window.enabled'
+$coldForceFlag=Join-Path $PSScriptRoot 'new-window-force.enabled'
 $pauseFlag=Join-Path $PSScriptRoot 'paused'
 $trace=Join-Path $PSScriptRoot 'launch.log'
 function Write-PTTrace($message){
@@ -165,6 +166,9 @@ function Resolve-PTConflict($app,$current){
     # Never force a visible client. A window can have returned during the scan.
     $reason=Get-PTWindowBlock $p.Id ([IntPtr]::Zero)
     if($reason){return (Deny-PTCandidate $reason)}
+    if(!(Test-PTSwitch) -or ($WatchOwner -and !(Test-Path -LiteralPath $coldForceFlag -PathType Leaf))){
+      return (Deny-PTCandidate 'force-not-authorized')
+    }
     $p.Kill()
     $exited=$p.WaitForExit(5000)
     Write-PTTrace "exit=timeout ended=$exited"
@@ -291,7 +295,16 @@ function Start-PTDesktop {
   Set-Content -LiteralPath "$PSScriptRoot\attached.pid" -Value $clients[0].Owner -Encoding ASCII
   Write-PTTrace "attached=$($clients[0].Owner)"
   Write-PTState 'connected'
-  & $runtime "$PSScriptRoot\main.mjs" $port --managed $RunId
+  $priorPath=$env:PT_BROWSER_PATH
+  $priorProxy=$env:NODE_USE_ENV_PROXY
+  try {
+    $env:PT_BROWSER_PATH=$script:ptBrowserPath
+    $env:NODE_USE_ENV_PROXY=$null
+    & $runtime "$PSScriptRoot\main.mjs" $port --managed $RunId
+  } finally {
+    $env:PT_BROWSER_PATH=$priorPath
+    $env:NODE_USE_ENV_PROXY=$priorProxy
+  }
   Write-PTTrace "event=runtime-exit code=$LASTEXITCODE"
   if($LASTEXITCODE){throw 'PowerTools runtime stopped'}
   Write-PTState 'idle'

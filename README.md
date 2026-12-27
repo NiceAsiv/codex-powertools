@@ -4,7 +4,7 @@
 
 Codex PowerTools 在 Windows 版 Codex 的输入框旁显示当前会话的上下文占用和正文生成速度。打开侧栏的 **PowerTools**，可按时间、项目、模型和来源查看本机用量、缓存命中率与估算费用。
 
-**v0.10.10** 在概览中新增[统计完整性检查](#统计完整性)，可分别查看请求、回合和工具的成功率。[错误事件](#错误事件)会把连续断流和重试归到同一组，便于还原发生顺序。
+**v0.10.11** 将启动选项移至「设置 → 系统与维护 → 启动与连接」。双击托盘图标可显示 Codex 窗口。开启自动重开后，助手会等待新窗口加载完成，再检查焦点和会话状态。[选择启动方式](desktop/README.md#如何选择启动选项)
 
 适用于 Windows 10 / 11 的 Microsoft Store 版 Codex，部分版本显示为 ChatGPT。项目由社区独立维护，采用 [MIT 许可](LICENSE)。
 
@@ -22,7 +22,7 @@ Codex PowerTools 在 Windows 版 Codex 的输入框旁显示当前会话的上�
 
 安装器目前未签名。请从本仓库的 Releases 下载，按需对照同名 `.sha256` 文件核验。取消登录启动后，可从 `%LOCALAPPDATA%\CodexPowerTools` 双击 `PowerTools.Tray.exe` 手动打开助手。
 
-**已有用户**可在「设置 → 系统与维护 → 检查更新」获取兼容更新。选择「下载并热更新」后，关闭面板并等待会话空闲。自动热更新默认关闭。使用 v0.10.7 或更早版本，或面板提示手动安装时，请使用上方安装器。
+**升级到 v0.10.11**　此版本更新了 Windows 托盘助手。从已发布的 v0.10.10 或更早版本升级，请运行新版安装器。后续兼容的界面更新可在「设置 → 系统与维护 → 检查更新」中下载，等会话空闲后应用。自动热更新默认关闭。
 
 <details>
 <summary>ZIP 安装与按需启动</summary>
@@ -135,13 +135,20 @@ powershell.exe -NoProfile -File .\install.ps1 -EnableTray
 
 「设置 → 常规与外观 → 语言」默认跟随 Codex。中文环境显示简体中文，其余环境显示英文。可以手动指定语言，面板、浮窗和托盘共用选择。
 
-<p><img src="desktop/tray-dark.png" width="288" alt="已连接时的托盘主菜单">　<img src="desktop/tray-light.png" width="288" alt="等待手动退出时的托盘主菜单"></p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="desktop/tray-dark.png">
+  <img src="desktop/tray-light.png" width="288" alt="已连接时的托盘菜单">
+</picture>
 
-「自动连接」控制后续连接。暂停后保留当前窗口及各项偏好。从任务栏打开 Codex 时，启用「启动选项 → 启动时自动重连」即可。登录时启动和冲突处理按需启用。[各项的适用场景](desktop/README.md#如何选择启动选项)
+首次安装时可勾选「登录 Windows 时打开 Codex 并加载 PowerTools」。登录时助手只尝试打开一次。已有可连接的客户端时直接复用，普通窗口默认保持打开。升级保留原有的登录偏好。
 
-> 可选的冷启动接管会等待会话空闲，然后尝试关闭并重新打开普通窗口。正常退出超时后，符合条件的隐藏进程可能被强制结束。请先保存工作，详见[接管条件](desktop/README.md#冷启动自动接管)。
+点 × 后，若 Codex 仍在后台，点任务栏原图标即可返回。按 **Ctrl+Q** 完全退出后，原图标会打开普通窗口。要直接加载 PowerTools，请在客户端未运行、自动连接已开启时双击助手托盘图标。已运行时双击只显示窗口。
+
+> 「自动重开并连接」会尝试让空闲的新窗口退出再重开，期间可能闪屏。若要避免自动重开，选择「保留普通窗口」并保持高级强制退出选项关闭。
 
 ## 数据与网络
+
+启用「自动重开并连接」并保持强制退出关闭时，助手会在新进程的本机启动日志中确认主界面就绪，再检查焦点与会话。45 秒内未能确认时会保留窗口。可以在托盘选择「下次退出后重开一次」，再手动按 **Ctrl+Q**。
 
 - 统计读取 `CODEX_HOME/sessions` 中的普通和 Zstandard 压缩日志。首次在后台建立索引，后续只处理变动的文件。索引位于 `%LOCALAPPDATA%\CodexPowerTools\cache`，不保存对话正文、原始报错或密钥。
 - 重试与断流另从 `CODEX_HOME/logs_2.sqlite` 只读查询事件元数据，覆盖范围取决于客户端日志保留期。
@@ -165,7 +172,7 @@ powershell.exe -NoProfile -File .\desktop\dist\install.ps1 -EnableTray
 
 ### 发布 Windows 版本
 
-在已推送的提交上创建并推送新标签，例如 `git tag v0.10.11`、`git push origin v0.10.11`。标签决定安装包、托盘和界面的版本。可提前在 `CHANGELOG.md` 中添加同名小节，缺省时由 GitHub 生成发布说明。
+在已推送的提交上创建并推送新标签，例如 `git tag v0.10.12`、`git push origin v0.10.12`。标签决定安装包、托盘和界面的版本。可提前在 `CHANGELOG.md` 中添加同名小节，缺省时由 GitHub 生成发布说明。
 
 [构建工作流](https://github.com/NiceAsiv/codex-powertools/actions/workflows/release.yml)通过测试并校验下载的构建产物后发布。以 `-rc.1` 等结尾的标签创建预发布版。使用 `vX.Y.Z-dry-run.N` 可演练打包和校验，跳过发布。手动运行和推送 `main` 只构建测试。首次在 fork 使用时，请先在 Actions 页启用工作流。
 

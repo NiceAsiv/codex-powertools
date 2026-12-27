@@ -9,7 +9,10 @@ $null=New-Item -ItemType Directory -Path $dir
 $helper=$null
 try {
   $source=Get-Content -LiteralPath "$dist\tray.cs" -Raw
-  $source=$source.Substring(0,$source.IndexOf('sealed class PowerTools'))
+  # Only the legacy argument builder belongs in the fixture, not the tray or its settings.
+  $cold=[regex]::Match($source,'(?ms)\A.*?^static class ColdStart \{.*?^\}\r?\n')
+  if(!$cold.Success){throw 'Missing ColdStart argument builder'}
+  $source=$cold.Value
   $source+=@'
 class SampleWindow : Form {
     protected override bool ShowWithoutActivation { get {return true;} }
@@ -75,7 +78,7 @@ class SampleWindow : Form {
   Add-Type -TypeDefinition $source -OutputAssembly $exe -OutputType WindowsApplication -ReferencedAssemblies System.Windows.Forms,System.Drawing
   Copy-Item -LiteralPath $exe -Destination "$dir\WindowFixture.exe"
   foreach($file in 'start.ps1','native-common.ps1','activation.cs'){Copy-Item -LiteralPath "$dist\$file" -Destination $dir}
-  foreach($flag in 'new-window.enabled','launcher.enabled'){Set-Content -LiteralPath "$dir\$flag" -Value 1}
+  foreach($flag in 'new-window.enabled','new-window-force.enabled','launcher.enabled'){Set-Content -LiteralPath "$dir\$flag" -Value 1}
   $wrapper=@'
 param([int]$ResumeOwner,[long]$Born,[string]$Probe,[int]$WatchOwner)
 $ErrorActionPreference='Stop'
@@ -121,8 +124,14 @@ if(!(Test-Path -LiteralPath "$PSScriptRoot\attached.pid") -or
   if($trace -notmatch 'run=[0-9a-f]{12} src=launcher ms=\d+' -or
      $trace -notmatch 'event=guard-armed' -or $trace -notmatch 'event=session-check' -or
      $trace -match 'InputTick|input-check|user-data-dir|--remote|[A-Z]:\\|[a-z]+://|\.jsonl'){throw 'Launch trace missing or includes private data'}
+  if($WriteOnClose -and !(Test-Path -LiteralPath "$dir\sessions\on-close.jsonl")){
+    throw 'Expected fixture to write on close'
+  }
+  if(!$StayResident -and $trace -match 'exit=timeout|event=resume phase=timeout'){
+    throw 'A normally exited fixture must never reach forced fallback'
+  }
   foreach($phase in 'before-close','timeout'){
-    if(($phase -eq 'before-close' -and $Busy) -or ($phase -eq 'timeout' -and $WriteOnClose)){
+    if(($phase -eq 'before-close' -and $Busy) -or ($phase -eq 'timeout' -and $WriteOnClose -and $StayResident)){
       $file=if($phase -eq 'before-close'){"$dir\sessions\old\test.jsonl"}else{"$dir\sessions\on-close.jsonl"}
       $resume=[regex]::Match($trace,"(?m)^(\S+) .*event=resume phase=$phase ")
       if(!$resume.Success){throw "No resume event: $trace"}

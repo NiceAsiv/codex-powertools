@@ -27,8 +27,7 @@ using System.Windows.Threading;
 static class Setup {
     const string Version = "__PT_VERSION__";
     const string Tray = "PowerTools.Tray.exe";
-    const string Shortcut = "Codex PowerTools.lnk";
-    const string Description = "Codex PowerTools (codex-powertools-tray)";
+    const string Shortcut = TrayStartup.Shortcut;
     static bool Chinese = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     static string T(string zh, string en) { return Chinese ? zh : en; }
 
@@ -106,31 +105,12 @@ static class Setup {
         return files;
     }
 
-    static void Link(string file, string root, bool create) {
-        var tray = Path.Combine(root,Tray);
-        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-        dynamic link = shell.CreateShortcut(file);
-        try {
-            if (create) {
-                link.TargetPath = tray;
-                link.Description = Description;
-                link.Arguments = "--login";
-                link.IconLocation = tray + ",0";
-                link.WorkingDirectory = root;
-                link.Save();
-            } else {
-                Check(string.Equals((string)link.TargetPath,tray,StringComparison.OrdinalIgnoreCase)
-                    && (string)link.Description == Description && (string)link.Arguments == "--login",
-                    T("已保留其他程序的同名启动项。","A different startup shortcut uses this name."));
-            }
-        } finally {
-            Marshal.FinalReleaseComObject(link);
-            Marshal.FinalReleaseComObject(shell);
-        }
+    static void Link(string path, string root, bool create) {
+        if (!TrayStartup.Link(path, root, create))
+            throw new InvalidDataException(T("已保留其他程序的同名启动项。","A different startup shortcut uses this name."));
     }
 
-    // Record only package-owned files. Cache, logs, preferences and other files
-    // never enter the transaction. Keep backups if Windows blocks a rollback.
+    // Keep backups of package-owned files if Windows blocks a rollback.
     static void Replace(string source,string dest,string backup,Stack<Action> undo) {
         CheckPath(dest);
         if (File.Exists(dest)) {
@@ -141,12 +121,13 @@ static class Setup {
             undo.Push(delegate { File.Delete(dest); });
         }
     }
-    static void Apply(string root,string startup,string app,bool autoStart) {
+    static void Apply(string root,string startup,string app,bool autoStart,bool openAtLogin=false) {
         CheckRoot(root);
         Check(app=="Codex" || app=="ChatGPT","Unknown application");
         string link = Path.Combine(startup,Shortcut);
         CheckPath(link);
-        if (File.Exists(link)) Link(link,root,false);
+        bool hadLogin = File.Exists(link);
+        if (hadLogin) Link(link,root,false);
         var stage = root + ".setup-" + Guid.NewGuid().ToString("N");
         bool keep = false;
         var undo = new Stack<Action>();
@@ -171,6 +152,18 @@ static class Setup {
             int i = 0;
             foreach (var name in files) Replace(Path.Combine(stage,name),Path.Combine(root,name),
                 Path.Combine(backup,(i++).ToString()),undo);
+            // Only the installer choice that explicitly includes Codex grants
+            // a new sign-in launch. Preserve helper-only upgrades.
+            if (!autoStart || !hadLogin) {
+                foreach (var flag in new[]{"login-force.enabled","launch-at-login.enabled"}) {
+                    string dest = Path.Combine(root,flag);
+                    CheckPath(dest);
+                    if (!File.Exists(dest)) continue;
+                    string saved = Path.Combine(backup,flag);
+                    File.Move(dest,saved);
+                    undo.Push(delegate { File.Move(saved,dest); });
+                }
+            }
             if (autoStart && !File.Exists(link)) {
                 Directory.CreateDirectory(startup);
                 // Prepare the link outside Startup and never overwrite an unrelated shortcut.
@@ -185,6 +178,14 @@ static class Setup {
                 File.Copy(link,copy);
                 File.Delete(link);
                 undo.Push(delegate { File.Copy(copy,link); });
+            }
+            if (autoStart && openAtLogin) {
+                string marker = Path.Combine(root,"launch-at-login.enabled");
+                CheckPath(marker);
+                if (!File.Exists(marker)) {
+                    using (new FileStream(marker,FileMode.CreateNew,FileAccess.Write)) { }
+                    undo.Push(delegate { File.Delete(marker); });
+                }
             }
         } catch {
             while (undo.Count > 0) {
@@ -234,12 +235,14 @@ static class Setup {
     }
 
     static Window Installer(string root,string startup,bool existing,bool active) {
-        var w=new Window { Title="Codex PowerTools", Width=500, SizeToContent=SizeToContent.Height,
+        var w=new Window { Title="Codex PowerTools", Width=Math.Min(500,SystemParameters.WorkArea.Width),
+            MaxHeight=SystemParameters.WorkArea.Height, SizeToContent=SizeToContent.Height,
             WindowStartupLocation=WindowStartupLocation.CenterScreen, ResizeMode=ResizeMode.NoResize,
             FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI"), FontSize=14, Background=Brushes.White,
             UseLayoutRounding=true };
         var box=new StackPanel{Margin=new Thickness(26,24,26,22)};
-        w.Content=box;
+        w.Content=new ScrollViewer { Content=box, VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };
         var header=new DockPanel{LastChildFill=true};
         var badge=Text("v"+Version,13,"#606162",false);
         DockPanel.SetDock(badge,Dock.Right);
@@ -252,15 +255,26 @@ static class Setup {
         intro.Margin=new Thickness(0,8,0,18);
         box.Children.Add(intro);
         var stack=new StackPanel();
-        var login=new CheckBox{Content=T("登录 Windows 时启动 PowerTools 托盘助手","Start the PowerTools tray helper at sign-in"),
-            FontWeight=FontWeights.Medium,IsChecked=active,VerticalContentAlignment=VerticalAlignment.Center};
+        var now=new CheckBox{Content=T("安装完成后启动托盘助手","Start the tray helper after installation"),
+            FontWeight=FontWeights.Medium,IsChecked=true,VerticalContentAlignment=VerticalAlignment.Center};
+        bool includeApp=!active || File.Exists(Path.Combine(root,"launch-at-login.enabled"));
+        var login=new CheckBox{Content=includeApp?
+            T("登录 Windows 时打开 Codex 并加载 PowerTools","Open Codex with PowerTools at Windows sign-in"):
+            T("登录 Windows 时仅启动托盘助手","Start only the helper at Windows sign-in"),
+            Margin=new Thickness(0,12,0,0),FontWeight=FontWeights.Medium,IsChecked=active,VerticalContentAlignment=VerticalAlignment.Center};
+        stack.Children.Add(now);
         stack.Children.Add(login);
-        var details=Text(T("仅为当前用户安装。保留 Codex 的图标、账号和会话。连接时通过本机调试端口访问 Codex。",
-            "Installs for this user only. Keeps your Codex icon, account and chats. The helper connects through a local debugging port."),13,"#606162",false);
-        details.Margin=new Thickness(0,9,0,13);
+        var details=Text(T("仅为当前用户安装。可在 PowerTools 设置的「系统与维护」中调整启动与连接。强制退出默认关闭。",
+            "For this user only. Manage startup and connections in PowerTools Settings → System. Force quit is off by default."),13,"#606162",false);
+        details.Margin=new Thickness(0,10,0,12);
         stack.Children.Add(details);
         stack.Children.Add(Text(@"%LOCALAPPDATA%\CodexPowerTools",12,"#606162",false));
         box.Children.Add(new Border {Child=stack,Background=Ink("#F6F7F8"),CornerRadius=new CornerRadius(16),Padding=new Thickness(18)});
+        var notice=Text(T("本机调试端口","Local debugging port"),14,"#151617",true);
+        notice.Margin=new Thickness(0,18,0,5);
+        box.Children.Add(notice);
+        box.Children.Add(Text(T("增强模式通过 127.0.0.1 上的随机端口连接 Codex。同机其他程序也可能读取页面或操作客户端。退出助手后端口仍可能开放，需完全退出 Codex 才能关闭。",
+            "Enhanced mode connects on a random port at 127.0.0.1. Other local apps may read or control the page. Quitting the helper can leave the port open. Quit Codex fully to close it."),13,"#606162",false));
         var status=Text("",13,"#606162",false);
         status.Margin=new Thickness(0,15,0,0);
         status.Visibility=Visibility.Collapsed;
@@ -277,7 +291,7 @@ static class Setup {
         bool done=false;
         action.Click+=delegate {
             if (done) {w.Close();return;}
-            login.IsEnabled=action.IsEnabled=close.IsEnabled=false;
+            now.IsEnabled=login.IsEnabled=action.IsEnabled=close.IsEnabled=false;
             status.Visibility=Visibility.Visible;
             status.Text=T("正在检查 Codex 和安装包…","Checking Codex and package contents…");
             status.Foreground=Ink("#606162");
@@ -292,10 +306,16 @@ static class Setup {
                         throw new IOException(T("请先在托盘菜单退出 PowerTools，再点重试。Codex 可以保持打开。",
                             "Quit PowerTools from its tray menu and retry. Codex can stay open."));
                     }
-                    Apply(root,startup,app.ExeName,login.IsChecked==true);
+                Apply(root,startup,app.ExeName,login.IsChecked==true,includeApp);
                     done=true;
                     close.Visibility=Visibility.Collapsed;
                     action.Content=T("完成","Done");
+                    if(now.IsChecked!=true){
+                        status.Foreground=Ink("#255E42");
+                        status.Text=T("安装完成。需要连接时，在安装目录双击 PowerTools.Tray.exe。",
+                            "Installed. Open PowerTools.Tray.exe in the installation folder when needed.");
+                        return;
+                    }
                     var psi=new ProcessStartInfo(Path.Combine(root,Tray)) {WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true};
                     using(var p=Process.Start(psi)) {
                         Check(p!=null && !p.WaitForExit(1000),"Unable to start the tray helper.");
@@ -309,7 +329,7 @@ static class Setup {
                     if (!done) action.Content=T("重试","Retry");
                 } finally {
                     action.IsEnabled=close.IsEnabled=true;
-                    login.IsEnabled=!done;
+                    now.IsEnabled=login.IsEnabled=!done;
                 }
             }));
         };
@@ -322,12 +342,25 @@ static class Setup {
         var startup=Path.Combine(dir,"startup");
         try {
             Apply(root,startup,"Codex",true);
+            Check(!File.Exists(Path.Combine(root,"launch-at-login.enabled")),"Helper-only sign-in");
+            Apply(root,startup,"Codex",false);
+            Apply(root,startup,"Codex",true,true);
+            Check(File.Exists(Path.Combine(root,"launch-at-login.enabled")) &&
+                !File.Exists(Path.Combine(root,"new-window.enabled")) && !File.Exists(Path.Combine(root,"login-force.enabled")),
+                "Sign-in launch does not grant permission to reopen or terminate");
             var link=Path.Combine(startup,Shortcut);
             Link(link,root,false);
             Check(File.Exists(Path.Combine(root,Tray)) && Package(root)==Version,"Missing payload");
             var flag=Path.Combine(root,"new-window.enabled");
             File.WriteAllText(flag,"test");
+            var login=Path.Combine(root,"launch-at-login.enabled");
+            var force=Path.Combine(root,"login-force.enabled");
+            File.WriteAllText(login,"1");
+            File.WriteAllText(force,"1");
+            Apply(root,startup,"ChatGPT",true);
+            Check(File.Exists(login) && File.Exists(force),"Preserve explicit login choices on upgrade");
             Apply(root,startup,"ChatGPT",false);
+            Check(!File.Exists(login) && !File.Exists(force),"Revoke sign-in permissions");
             Check(!File.Exists(link) && File.ReadAllText(flag)=="test" &&
                 File.ReadAllText(Path.Combine(root,"app.name"))=="ChatGPT","Upgrade or preferences");
             var main=Path.Combine(root,"main.mjs");
@@ -340,7 +373,14 @@ static class Setup {
             }
             Check(failed && File.ReadAllText(marker)==before && File.ReadAllText(main)=="existing"
                 && File.ReadAllText(Path.Combine(root,"app.name"))=="ChatGPT","Rollback");
+            TrayStartup.Set(startup,root,true);
+            Check(TrayStartup.Enabled(startup,root),"Enable tray at sign-in");
+            TrayStartup.Set(startup,root,false);
+            Check(!File.Exists(link),"Disable tray at sign-in");
             File.WriteAllText(link,"foreign");
+            failed=false;
+            try { TrayStartup.Set(startup,root,false); } catch(Exception) { failed=true; }
+            Check(failed && File.ReadAllText(link)=="foreign","Foreign shortcut must survive tray toggle");
             failed=false;
             try {Apply(root,startup,"Codex",true);} catch(Exception) {failed=true;}
             Check(failed && File.ReadAllText(link)=="foreign" && File.ReadAllText(main)=="existing","Shortcut protection");
@@ -352,7 +392,7 @@ static class Setup {
     }
 
     static void Preview() {
-        var w=Installer("","",false,true);
+        var w=Installer("","",false,false);
         var view=(FrameworkElement)w.Content;
         var canvas=new Border { Width=484, Child=null, Background=Brushes.White };
         w.Content=null;
@@ -388,7 +428,7 @@ static class Setup {
             using (var gate=new Mutex(true,@"Local\CodexPowerTools.Setup",out first)) {
                 if (!first) return 1;
                 bool existing=Directory.Exists(root);
-                var ui=Installer(root,startup,existing,!existing || File.Exists(Path.Combine(startup,Shortcut)));
+                var ui=Installer(root,startup,existing,TrayStartup.Enabled(startup,root));
                 ui.ShowDialog();
             }
             return 0;

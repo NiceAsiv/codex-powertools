@@ -39,6 +39,10 @@ public static class LoginCheck {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int mode);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder buffer, int max);
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr window);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLongPtr64(IntPtr window, int index);
@@ -120,6 +124,36 @@ public static class LoginCheck {
             return true;
         }, IntPtr.Zero);
         return best;
+    }
+
+    // Explicit tray gesture only. Hidden utility windows must not affect takeover checks.
+    static IntPtr FindHiddenMainWindow(int pid) {
+        IntPtr candidate = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr w, IntPtr unused) {
+            uint owner;
+            GetWindowThreadProcessId(w, out owner);
+            if ((int)owner != pid || IsWindowVisible(w) || !IsWindowEnabled(w) || GetWindow(w, 4) != IntPtr.Zero ||
+                GetWindowTextLength(w) == 0 || (GetExStyle(w) & 0x08000080L) != 0) return true;
+            var cls = new StringBuilder(128);
+            GetClassName(w, cls, cls.Capacity);
+            WindowRect rect;
+            if (cls.ToString() != "Chrome_WidgetWin_1" || !GetWindowRect(w, out rect) ||
+                rect.Right - rect.Left < 240 || rect.Bottom - rect.Top < 120) return true;
+            if (candidate != IntPtr.Zero) { candidate = IntPtr.Zero; return false; }
+            candidate = w;
+            return true;
+        }, IntPtr.Zero);
+        return candidate;
+    }
+
+    public static bool RestoreMainWindow(int pid, IntPtr window) {
+        if (window == IntPtr.Zero) window = FindHiddenMainWindow(pid);
+        uint owner;
+        if (window == IntPtr.Zero || GetWindowThreadProcessId(window,out owner) == 0 || (int)owner != pid) return false;
+        if (IsIconic(window)) ShowWindowAsync(window, 9);
+        else if (!IsWindowVisible(window)) ShowWindowAsync(window, 5);
+        SetForegroundWindow(window);
+        return true;
     }
 
     public static bool HasAnyVisibleAppWindow(int pid) {

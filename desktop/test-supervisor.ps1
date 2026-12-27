@@ -7,6 +7,7 @@
 #   4. Window reappears while hidden -> NEVER force-kills -> backoff -> retries once idle & succeeds!
 #   5. Real task_started written while hidden -> aborts without kill -> waits for task_complete -> retries & succeeds!
 #   6. First show of a pending fixture wakes a fresh policy check without waiting for the poll.
+#   7. Hide and restore a connected fixture without reopening the app or restarting the worker.
 $ErrorActionPreference='Stop'
 $dist=Join-Path $PSScriptRoot 'dist'
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('pt-sup-'+[guid]::NewGuid().ToString('N'))
@@ -23,7 +24,7 @@ try {
     $err=if(Test-Path "$dir\self-test-error.txt"){Get-Content "$dir\self-test-error.txt" -Raw}else{'exit '+$selfProc.ExitCode}
     throw "Self-test failed: $err"
   }
-  Write-Output 'OK: PowerTools.Tray.exe --self-test (policy, semantic sessions, guardian, 45s open turn, CLI isolation, mock executor)'
+  Write-Output 'OK: PowerTools.Tray.exe --self-test (slow renderer, one-shot reopen, policy, semantic sessions, guardian, 45s open turn, CLI isolation, mock executor)'
 
   # 2. Run built-in --preview (tray menu light/dark render + command wiring)
   Copy-Item -LiteralPath "$dist\tray-inter.ttf" -Destination "$dir\tray-inter.ttf"
@@ -63,6 +64,11 @@ sealed class ResidentFixtureForm : Form {
         poll = new System.Windows.Forms.Timer { Interval = 100 };
         var end = DateTime.UtcNow.AddSeconds(40);
         poll.Tick += delegate {
+            if (mode == "quit-command" && File.Exists(Path.Combine(dir, "quit-request"))) {
+                var msg = Message.Create(Handle, 0x100, (IntPtr)Keys.Q, IntPtr.Zero);
+                ProcessCmdKey(ref msg, Keys.Control | Keys.Q);
+                return;
+            }
             if (DateTime.UtcNow > end || File.Exists(Path.Combine(dir, "stop"))) {
                 poll.Stop();
                 Environment.Exit(0);
@@ -77,6 +83,14 @@ sealed class ResidentFixtureForm : Form {
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keys) {
+        if (mode != "quit-command" || keys != (Keys.Control | Keys.Q)) return base.ProcessCmdKey(ref msg, keys);
+        File.WriteAllText(Path.Combine(dir, "quit-handled"), "1");
+        poll.Stop();
+        Application.ExitThread();
+        return true;
+    }
 
     protected override void OnVisibleChanged(EventArgs e) {
         if (mode == "first-show" && Visible)
@@ -144,6 +158,14 @@ sealed class RealWindowTestHost : ISupervisorHost {
     readonly int sessionId;
     public int Activations;
     public int NodeStarts;
+    public bool ForceAllowed = true;
+    public string RequestQuit(ClientInstance target) {
+        // Simulate only delivery inside the test form. Never send desktop keys.
+        if (ForceAllowed || target.ExePath != fixtureExe || target.QuitTarget == null)
+            throw new InvalidOperationException("Unexpected quit request");
+        File.WriteAllText(Path.Combine(dir, "quit-request"), "1");
+        return "sent";
+    }
     public bool SimulatedEnhancedRunning;
     public readonly List<string> Logs = new List<string>();
 
@@ -193,9 +215,9 @@ sealed class RealWindowTestHost : ISupervisorHost {
         }
         return true;
     }
-    public int FindVerifiedCdpPort(StoreAppInfo app, int ownerPid, out string portStatus) {
-        portStatus = ownerPid == 999901 ? "verified" : "no-port-file";
-        return ownerPid == 999901 ? 44321 : 0;
+    public VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey key, out string portStatus) {
+        portStatus = key.Pid == 999901 ? "verified" : "no-port-file";
+        return key.Pid == 999901 ? new VerifiedEndpoint(key, 44321, "mock") : null;
     }
     public string InspectSessionActivity() {
         DateTime now = DateTime.UtcNow;
@@ -217,13 +239,14 @@ sealed class RealWindowTestHost : ISupervisorHost {
         SimulatedEnhancedRunning = true;
         return 999901;
     }
-    public Process StartNodeRenderer(string nodeExe, int port, string runId) {
+    public Process StartNodeRenderer(string nodeExe, VerifiedEndpoint endpoint, string runId) {
         NodeStarts++;
         return Process.GetCurrentProcess();
     }
     public bool IsEnabled() { return true; }
     public bool IsPaused() { return false; }
     public bool IsWatchEnabled() { return true; }
+    public bool IsColdForceEnabled() { return ForceAllowed; }
     public bool IsLoginConflictEnabled() { return false; }
     public void Sleep(int ms) { Thread.Sleep(ms); }
     public void Trace(string runId, string src, string msg) { Logs.Add(msg); }
@@ -233,6 +256,8 @@ sealed class RealWindowTestHost : ISupervisorHost {
 }
 
 static class SupervisorHarness {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window,int command);
     static void Assert(bool cond, string msg) {
         if (!cond) throw new InvalidOperationException("Harness assertion failed: " + msg);
     }
@@ -301,6 +326,48 @@ static class SupervisorHarness {
             useSignal ? "signal" : "poll", (closing - shown) * 1000.0 / Stopwatch.Frequency);
     }
 
+    static void CheckResidence(RealWindowTestHost host, ClientInstance app) {
+        int pid = app.Key.Pid;
+        var st = new SupervisorState();
+        var snap = new ProbeSnapshot {
+            ProbeOk = true, Enabled = true, NodeAttached = true, NodeMounted = true,
+            AttachedInstance = app.Key, Instances = new List<ClientInstance> { app }
+        };
+        // The fixture has the ordinary command line. Supply an already verified
+        // connection for the policy while exercising real HWND and PID changes.
+        int wakes = 0;
+        var elapsed = Stopwatch.StartNew();
+        using (var signal = new FirstWindowSignal(delegate { wakes++; })) {
+            for (int i = 0; i < 3; i++) {
+                ShowWindowAsync(app.MainWindow, 0); // SW_HIDE, fixture only
+                var hidden = WaitForPlainFixture(host, pid, false);
+                hidden.Kind = ClientKind.Enhanced;
+                snap.Instances[0] = hidden;
+                snap.UtcNow = host.UtcNow();
+                snap.MonoNowMs = host.MonoNowMs();
+                Assert(TakeoverPolicy.Decide(snap, st).Reason == "resident", "idle while hidden");
+                signal.Watch(hidden.Key);
+                ShowWindowAsync(app.MainWindow, 4); // SW_SHOWNOACTIVATE
+                var until = DateTime.UtcNow.AddSeconds(4);
+                while (wakes == i && DateTime.UtcNow < until) {
+                    Application.DoEvents();
+                    Thread.Sleep(2);
+                }
+                Assert(wakes == i + 1, "one wake per restore");
+                signal.Watch(null);
+                var shown = WaitForPlainFixture(host, pid);
+                shown.Kind = ClientKind.Enhanced;
+                snap.Instances[0] = shown;
+                snap.UtcNow = host.UtcNow();
+                snap.MonoNowMs = host.MonoNowMs();
+                Assert(shown.Key.Equals(app.Key) && TakeoverPolicy.Decide(snap, st).Reason == "already-attached",
+                    "same client after restore");
+            }
+        }
+        Assert(host.Activations == 0 && host.NodeStarts == 0, "no new process on restore");
+        Console.WriteLine("OK: three resident hide/restore cycles, same PID, {0} wakes, {1} ms total", wakes, elapsed.ElapsedMilliseconds);
+    }
+
     static void RunScenario(string name, string mode, string fixtureExe) {
         string caseDir = Path.Combine(Path.GetTempPath(), "pt-case-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(caseDir, "sessions"));
@@ -324,11 +391,37 @@ static class SupervisorHarness {
             }
             ClientInstance inst = WaitForPlainFixture(host, proc.Id);
             Assert(inst.Kind == ClientKind.Plain && inst.Mode == "no-args", name + ": expected plain no-args");
+            if (mode == "stay-connected") {
+                CheckResidence(host, inst);
+                return;
+            }
 
             var exec = new TakeoverExecutor(host);
             exec.HiddenSettleWatchMs = 900; // fast deterministic test settle
 
-            if (mode == "exit-normal") {
+            if (mode == "quit-command") {
+                host.ForceAllowed = false;
+                var blocked = exec.ExecuteTakeover(inst, false, false, "777777777770");
+                Assert(blocked.Outcome == "quit-manual" && !proc.HasExited && host.HasAnyVisibleAppWindow(proc.Id),
+                    "no foreground evidence must preserve normal window");
+                inst.QuitTarget = new QuitFocus(inst.MainWindow, inst.MainWindow, 10);
+                var handoff = Stopwatch.StartNew();
+                var res = exec.ExecuteTakeover(inst, false, false, "777777777771");
+                Console.WriteLine("Measured fixture normal quit through simulated reattach: {0} ms", handoff.ElapsedMilliseconds);
+                Assert(res.Succeeded && proc.HasExited && host.Activations == 1 && host.NodeStarts == 1 &&
+                    File.Exists(Path.Combine(caseDir,"quit-handled")) && host.Logs.Contains("exit=normal") &&
+                    !host.Logs.Exists(delegate(string line){return line.Contains("resident-terminated") || line.Contains("event=close-request");}),
+                    "quit-command normal handoff " + res.Outcome);
+            } else if (mode == "exit-normal") {
+                IntPtr window = inst.MainWindow;
+                Assert(window != IntPtr.Zero, "fixture main window");
+                ShowWindowAsync(window,7);
+                Assert(SpinWait.SpinUntil(delegate { return IsIconic(window); },3000),"fixture minimized");
+                Assert(!LoginCheck.RestoreMainWindow(0,window) && IsIconic(window),"wrong owner rejected");
+                Assert(LoginCheck.RestoreMainWindow(proc.Id,window) &&
+                    SpinWait.SpinUntil(delegate { return !IsIconic(window); },3000),"restore same window");
+                Assert(host.Activations == 0 && !proc.HasExited,"restore without restart");
+                Console.WriteLine("OK: minimized window restored, wrong PID rejected, no new client");
                 var res = exec.ExecuteTakeover(inst, false, false, "111111111111");
                 Assert(res.Succeeded && host.Activations == 1 && host.NodeStarts == 1, name + ": failed " + res.Outcome);
                 Assert(host.Logs.Exists(delegate(string s) { return s == "exit=normal"; }), name + ": expected normal exit");
@@ -407,7 +500,9 @@ static class SupervisorHarness {
             string fixtureExe = args.Length > 0 ? args[0] : Process.GetCurrentProcess().MainModule.FileName;
             RunScenario("first-show-poll", "first-show", fixtureExe);
             RunScenario("first-show-signal", "first-show", fixtureExe);
+            RunScenario("stay-connected", "stay-connected", fixtureExe);
             RunScenario("normal-exit", "exit-normal", fixtureExe);
+            RunScenario("foreground-quit-no-force", "quit-command", fixtureExe);
             RunScenario("hide-to-tray-resident", "resident", fixtureExe);
             RunScenario("22-36-guardian-bootstrap", "guardian-on-close", fixtureExe);
             RunScenario("window-reopened-then-retry", "reopen-once", fixtureExe);
@@ -424,7 +519,7 @@ static class SupervisorHarness {
   Set-Content -LiteralPath $harnessFile -Value $harnessCs -Encoding UTF8
   $runnerExe=Join-Path $dir 'SupervisorRunner.exe'
   $fixtureExe=Join-Path $dir 'WindowFixture.exe'
-  & "$fx\csc.exe" /nologo /target:exe /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll "/out:$runnerExe" "$dist\activation.cs" "$dist\supervisor.cs" "$harnessFile"
+  & "$fx\csc.exe" /nologo /target:exe /optimize+ /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Xml.dll /reference:System.Web.Extensions.dll "/out:$runnerExe" "$dist\activation.cs" "$dist\supervisor.cs" "$harnessFile"
   if($LASTEXITCODE){throw 'Failed to compile Supervisor real-window test harness'}
   Copy-Item -LiteralPath $runnerExe -Destination $fixtureExe -Force
   & $runnerExe $fixtureExe

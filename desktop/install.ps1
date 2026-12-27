@@ -1,5 +1,6 @@
 # Installer for the standalone desktop variant, based on the upstream installer.
-param([switch]$EnableTray,[switch]$LaunchAtLogin,[switch]$ResolveLoginConflict,[switch]$TakeOverNewWindows)
+param([switch]$EnableTray,[switch]$LaunchAtLogin,[switch]$ResolveLoginConflict,[switch]$TakeOverNewWindows,
+      [int]$ReopenOnceAfterPid=0)
 if($TakeOverNewWindows){$EnableTray=$true}
 if($ResolveLoginConflict){$LaunchAtLogin=$true}
 if($LaunchAtLogin){$EnableTray=$true}
@@ -7,6 +8,15 @@ $ErrorActionPreference='Stop'
 . "$PSScriptRoot\native-common.ps1"
 $app=Get-PTApp
 $runtime=Get-PTRuntime $app
+# A one-time request is bound to the existing process. Never persist it in
+# the Startup shortcut or replace normal quit behaviour on a future login.
+if($ReopenOnceAfterPid){
+  $current=@(Get-PTInstances $app -IncludeOther)
+  if(!$EnableTray -or $current.Count -ne 1 -or $current[0].Kind -ne 'plain' -or $current[0].Owner -ne $ReopenOnceAfterPid){
+    throw 'Expected one running plain desktop instance and an enabled tray.'
+  }
+  $onceBirth=(Get-Process -Id $ReopenOnceAfterPid -ErrorAction Stop).StartTime.ToFileTimeUtc()
+}
 $login=Join-Path ([Environment]::GetFolderPath('Startup')) 'Codex PowerTools.lnk'
 $tray=Join-Path $ptRoot 'PowerTools.Tray.exe'
 $trayDescription='Codex PowerTools (codex-powertools-tray)'
@@ -65,7 +75,7 @@ if($EnableTray){
     Set-Content -LiteralPath "$ptRoot\launch-at-login.enabled" -Value 1 -Encoding ASCII
   }
   if($ResolveLoginConflict){
-    Set-Content -LiteralPath "$ptRoot\login-conflict.enabled" -Value 1 -Encoding ASCII
+    Set-Content -LiteralPath "$ptRoot\login-force.enabled" -Value 1 -Encoding ASCII
   }
   if($TakeOverNewWindows){
     Set-Content -LiteralPath "$ptRoot\new-window.enabled" -Value 1 -Encoding ASCII
@@ -79,6 +89,9 @@ if($EnableTray){
   $trayArgs='0'
   if($clients.Count -eq 1){
     if($clients[0].Kind -eq 'enhanced'){$trayArgs="--resume $($clients[0].Owner)"}
+    elseif($ReopenOnceAfterPid -and $clients[0].Owner -eq $ReopenOnceAfterPid){
+      $trayArgs="--reopen-once $ReopenOnceAfterPid $onceBirth"
+    }
   }
   $proc=Start-Process -FilePath $tray -ArgumentList $trayArgs -WindowStyle Hidden -PassThru
   if($proc.WaitForExit(2000)){throw 'Tray helper did not stay running'}

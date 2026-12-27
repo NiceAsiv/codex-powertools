@@ -5,6 +5,7 @@ $oldLocation=Get-Location
 try {
   . "$here\dist\start.ps1"
   $enabled="$here\dist\package.json"
+  $coldForceFlag=$enabled
   $app=[pscustomobject]@{Exe='C:\WindowsApps\OpenAI.Codex\app\ChatGPT.exe';AppId='OpenAI.Codex_2p2nqsd0c76g0!App'}
   $plain=[pscustomobject]@{Kind='plain';Owner=170}
   $enhanced=[pscustomobject]@{Kind='enhanced';Owner=170}
@@ -254,7 +255,15 @@ try {
   $source=(Get-Content -Raw "$here\dist\tray.cs")+(Get-Content -Raw "$here\dist\start.ps1")+(Get-Content -Raw "$here\dist\supervisor.cs")
   if($source -match 'taskkill|Stop-Process|SetCurrentProcessExplicitAppUserModelID|Start-Process -FilePath \$app.Exe|Process.Start\(observed'){throw 'Unexpected client manipulation'}
   $checks=$source+(Get-Content -Raw "$here\dist\activation.cs")
-  if($checks -match 'GetLastInputInfo|GetForegroundWindow|InputTick|desktop-busy|Get-PTInputSample'){throw 'Desktop input must not affect takeover'}
+  # Only the Ctrl+Q delivery guard may check the foreground and unchanged input.
+  $guard=[regex]::Match($checks,'(?ms)^internal static class ForegroundQuit \{.*?^\}\r?$')
+  if(!$guard.Success -or $guard.Value -notmatch 'GetForegroundWindow\(\) != target.Window' -or
+     $guard.Value -notmatch 'target.Matches\(Capture' -or $guard.Value -match 'SetForegroundWindow|SetFocus\('){
+    throw 'Quit requires unchanged foreground and must never grab focus'
+  }
+  if($checks.Remove($guard.Index,$guard.Length) -match 'SendInput|GetLastInputInfo|GetForegroundWindow|InputTick|desktop-busy|Get-PTInputSample'){
+    throw 'Desktop input must not influence session or force decisions'
+  }
   $install=Get-Content -Raw "$here\dist\install.ps1"
   $code=Get-Content -Raw "$here\dist\tray.cs"
   if($install -notmatch "Arguments='--login'" -or $install -match "trayArgs='--login'" -or

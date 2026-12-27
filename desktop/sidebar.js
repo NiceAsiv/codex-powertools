@@ -19,9 +19,19 @@
     paint(true)
   }
   function handleClick(e){
+    if(e.target.matches('input[type=checkbox][data-startup]')){
+      // Synthetic .click() can still cause a trusted change event in Chromium.
+      if(!e.isTrusted){e.preventDefault();return}
+      requestStartup(e.target.dataset.startup,e.target.checked?'1':'0')
+      return
+    }
     const b=e.target.closest('button')
     if(!b)return
     const d=b.dataset
+    if('advancedStartup' in d){
+      startupExpanded=b.getAttribute('aria-expanded')!=='true'
+      return paintStartup()
+    }
     if(d.update)return requestUpdate(d.update)
     if(d.detect){if(e.isTrusted)requestDetection(d.detect);return}
     if(d.tier||d.processing){
@@ -114,6 +124,7 @@
       query=el.value;pageNo=0
       if(el.dataset.find==='settings'){
         confirmReset=false
+        startupExpanded=/强制|强退|高级|冲突|force|advanced|conflict/i.test(query)
         refreshSettings({top:true})
       }
       else modal.querySelector('[data-results]').innerHTML=eventRows()
@@ -132,6 +143,7 @@
     }
   }
   function handleChange({target:el}){
+    if(el.dataset.startup)return
     const id=el.dataset.pref
     if(Object.hasOwn(options,id)){
       if(id==='fx'){
@@ -173,6 +185,7 @@
   }
   function openDashboard(firstTab='overview',firstGroup='general',state){
     if(modal?.open){modal.close();return}
+    startupExpanded=false
     for(const v of views)v.close()
     const box=modal=document.createElement('section')
     box.lang=locale

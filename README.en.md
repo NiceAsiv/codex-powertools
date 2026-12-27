@@ -4,7 +4,7 @@
 
 Codex PowerTools shows context usage and reply speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, model, and source.
 
-**v0.10.10** adds [data integrity checks](#data-integrity) with separate success rates for requests, turns, and tools. The [Errors view](#errors) groups consecutive disconnections and retries so you can trace what happened.
+**v0.10.11** moves startup options to **Settings → System → Startup and connection**. Double-click the tray icon to show Codex. When automatic reopening is enabled, the helper waits for the new window to finish loading before it checks focus and session activity.
 
 This community-maintained project supports the Microsoft Store edition of Codex on Windows 10 and 11. Some versions appear as ChatGPT. The code is available under the [MIT license](LICENSE).
 
@@ -22,7 +22,7 @@ This community-maintained project supports the Microsoft Store edition of Codex 
 
 The installer is unsigned. Download it from this repository’s Releases and use the matching `.sha256` file to check its digest. If you opt out of starting at sign-in, double-click `PowerTools.Tray.exe` in `%LOCALAPPDATA%\CodexPowerTools` to start the helper manually.
 
-**Existing users** can select **Settings → System → Check for updates**. For a compatible update, download it, close the panel, and let PowerTools apply it when sessions are idle. Automatic installation is off by default. Use the installer for v0.10.7 or earlier, or when the updater calls for a manual installation.
+**Upgrading to v0.10.11**　This version updates the native Windows tray helper. If you use the published v0.10.10 or earlier, run the new installer. For later compatible interface updates, select **Settings → System → Check for updates** and let PowerTools apply the update when sessions are idle. Automatic installation is off by default.
 
 <details>
 <summary>ZIP installation and on-demand use</summary>
@@ -131,14 +131,18 @@ Press **Ctrl+F** in Settings to search labels, descriptions and menu choices. **
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="desktop/tray-en-dark.png">
-  <img src="desktop/tray-en-light.png" width="288" alt="Tray menu with a single Auto-connect switch and a Startup options submenu">
+  <img src="desktop/tray-en-light.png" width="288" alt="PowerTools tray menu when connected">
 </picture>
 
-**Auto-connect** controls future connections. Pausing it preserves the current window and individual preferences. Under **Startup options**, enable **Reconnect on launch** to connect when you start Codex from the taskbar. Launching ChatGPT at sign-in and handling startup conflicts are optional. The helper keeps the original taskbar icon.
+On first install, select **Open Codex with PowerTools at Windows sign-in** to start Codex once per sign-in. The helper reuses a compatible client and leaves ordinary windows open by default. Upgrades preserve existing sign-in preferences.
 
-> Optional normal-launch handling waits for idle sessions, then closes and reopens a standard window. If normal shutdown times out, the helper may terminate a hidden process after checking its identity and session state. Save unsaved work before enabling this option.
+If closing a window leaves Codex in the background, use its original taskbar icon to return. After **Ctrl+Q**, the original icon starts an ordinary window. With **Auto-connect** on, double-click the helper’s tray icon while Codex is stopped to start it with PowerTools. If Codex is running, double-clicking only restores its window.
+
+> **Reopen and connect** can briefly interrupt a newly opened idle window. Choose **Keep ordinary windows open** and leave both advanced force-quit options off to avoid automatic restarts.
 
 ## Data and network access
+
+With **Reopen and connect** enabled and forced exit off, the helper checks the new process’s local startup log for a ready main window before checking focus and session activity. If readiness cannot be confirmed within 45 seconds, the window stays open. Choose **Reopen once after quitting** in the tray and press **Ctrl+Q** to reconnect manually.
 
 - Analytics index plain and Zstandard-compressed logs under `CODEX_HOME/sessions` in the background. Subsequent scans process changed files only. The index under `%LOCALAPPDATA%\CodexPowerTools\cache` excludes message bodies, raw errors and credentials.
 - A read-only query of event metadata in `CODEX_HOME/logs_2.sqlite` supplements retry and connection counts while those records are retained.
@@ -162,7 +166,7 @@ Run `npm run docs:desktop` to regenerate the overview, integrity, event, pricing
 
 ### Publishing a Windows release
 
-Create and push a new tag on a published commit, for example `git tag v0.10.11` followed by `git push origin v0.10.11`. The tag sets the version in the installer, tray, and dashboard. Add a matching section to `CHANGELOG.md` for custom notes. Otherwise GitHub generates them.
+Create and push a new tag on a published commit, for example `git tag v0.10.12` followed by `git push origin v0.10.12`. The tag sets the version in the installer, tray, and dashboard. Add a matching section to `CHANGELOG.md` for custom notes. Otherwise GitHub generates them.
 
 The [workflow](https://github.com/NiceAsiv/codex-powertools/actions/workflows/release.yml) runs tests, verifies the downloaded artifacts, then publishes the release. Tags with a suffix such as `-rc.1` create prereleases. Use `vX.Y.Z-dry-run.N` to exercise packaging and verification without publishing. Manual runs and pushes to `main` only build and test. Enable workflows on the Actions tab when using a new fork.
 

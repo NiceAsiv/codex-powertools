@@ -1,6 +1,6 @@
 # 从 Agy 和 Codex++ 到 Codex PowerTools
 
-对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面版 0.10.10 中的对应入口。两款原工具都不需要运行。
+对照 [Agy Powertools 的配置说明](https://github.com/WhiteBr1ck/agy-powertools#配置说明) 和 [Codex++ 的增强设置](https://github.com/BigPizzaV3/CodexPlusPlus/blob/main/crates/codex-plus-core/assets/enhancement-settings.json)，这里列出 Windows 桌面开发版中的对应入口。两款原工具都不需要运行。
 
 ## 在哪里找
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 跟随 Codex 语言 | 设置 → 常规与外观 → 语言 | 简体中文或英文，可单独指定。托盘共用该偏好 |
 | 比较模型指纹 | 设置 → 模型检测 → Dubias，开启快捷入口后也可从上下文明细打开 | 复用本机登录和当前会话最近生效的设置。手动发起三次临时请求，结果只描述新样本 |
-| 调整连接行为 | Windows 托盘 → 启动选项 | 分别控制启动时自动重连、登录启动和登录冲突处理。自动连接总开关保留各项偏好 |
+| 调整连接行为 | 设置 → 系统与维护 → 启动与连接 | 双击托盘图标显示 Codex，单击可暂停自动连接。强制退出在高级选项中默认关闭。已发布 v0.10.10 的入口为托盘 → 启动选项 |
 | 看今天或本轮用了多少 | 概览 → 时间范围 | 汇总所选时段内本机全部会话。要单看当前会话，在请求或错误事件中筛选 |
 | 区分用量来源 | 设置 → 用量与费用 → 合并统计其他来源用量 | 默认合并 CLI、子智能体和后台审核。点概览里的来源可查看对应请求 |
 | 在概览看剩余额度 | 设置 → 用量与费用 → 概览显示账号额度 | 取所选来源最近上报的快照。只显示有效窗口，默认关闭 |

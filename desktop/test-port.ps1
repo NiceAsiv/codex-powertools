@@ -8,21 +8,32 @@ $store='C:\PTTest\Store\Codex\web\Codex\DevToolsActivePort'
 $endpoint='/devtools/browser/aaaaaaaa-1111-2222-3333-444444444444'
 $files=@{}
 function Test-Path($LiteralPath,$PathType){return $files.ContainsKey($LiteralPath)}
-function Get-Content($LiteralPath,$TotalCount,$ErrorAction){return $files[$LiteralPath]}
-function Get-NetTCPConnection($LocalAddress,$State,$LocalPort,$OwningProcess,$ErrorAction){
-  if($LocalAddress -ne '127.0.0.1' -or $State -ne 'Listen'){throw 'invalid listener'}
-  return $OwningProcess -eq 45 -and $LocalPort -eq 43210
+function Read-PTPortText($path){return $files[$path] -join [char]10}
+$extra=@()
+function Get-NetTCPConnection($State,$LocalPort,$ErrorAction){
+  if($State -ne 'Listen'){throw 'invalid listener'}
+  if($LocalPort -eq 43210){
+    [pscustomobject]@{OwningProcess=45;LocalAddress='127.0.0.1'}
+    $extra
+  }
 }
-function Invoke-RestMethod($url,$MaximumRedirection,$TimeoutSec,$ErrorAction){
-  if($url -ne 'http://127.0.0.1:43210/json/version' -or $MaximumRedirection -ne 0){throw 'invalid probe'}
+function Read-PTVersion($port){
+  if($port -ne 43210){throw 'invalid probe'}
   $script:requests++
-  [pscustomobject]@{webSocketDebuggerUrl="ws://127.0.0.1:43210$endpoint"}
+  "ws://127.0.0.1:43210$endpoint"
 }
 $script:requests=0
 foreach($entry in $legacy,$nested,$store){
   $files.Clear();$files[$entry]=@('43210',$endpoint)
   if((Get-PTPort $app 45) -ne 43210){throw "Missing $entry"}
 }
+if($script:ptBrowserPath -cne $endpoint){throw 'Browser identity not carried to runtime'}
+foreach($addr in @('0.0.0.0','::','192.0.2.2','127.0.0.1','::1')){
+  $extra=@([pscustomobject]@{OwningProcess=if($addr -eq '::1'){46}else{45};LocalAddress=$addr})
+  $before=$script:requests
+  if((Get-PTPort $app 45) -or $script:ptBrowserPath -or $before -ne $script:requests){throw "Accepted a mixed listener $addr"}
+}
+$extra=@()
 $files[$legacy]=@('43210',$endpoint)
 $files[$store]=@('55555',$endpoint)
 $files[$nested]=@('43210','/devtools/browser/ffffffff-1111-2222-3333-444444444444')

@@ -6,7 +6,7 @@
     chat:[tx('对话工具'),'list-bullets',{chat:tx('消息外观'),effects:tx('输入框动效'),round:tx('回复统计')}],
     stats:[tx('用量与费用'),'chart-bar',{overview:tx('概览'),sources:tx('合并统计其他来源用量'),cost:tx('费用估算')}],
     model:[tx('模型检测'),'pulse',{detection:'Dubias · '+tx('模型指纹检测')}],
-    system:[tx('系统与维护'),'arrows-clockwise',{system:tx('版本与更新'),migration:tx('迁移设置')}]
+    system:[tx('系统与维护'),'arrows-clockwise',{startup:tx('启动与连接'),system:tx('版本与更新'),migration:tx('迁移设置')}]
   }
   const settingsKeys=Object.keys(options)
   const modified=id=>prefs[id]!==options[id][1]
@@ -21,6 +21,7 @@
     tint:'气泡颜色 流光颜色 bubble color',popoverCharts:'曲线 图像 charts graph',unit:'token 单位 k m b 万 亿',
     migration:'导入配置 复制配置 导出配置 备份 迁移 粘贴 json backup import export copy settings',
     detection:'dubias 模型指纹 检测 一键检测 model fingerprint test',
+    startup:'windows 登录 自启动 开机 启动 自动连接 同时打开 Codex 仅启动助手 增强窗口 加载 托盘 高级选项 强制退出 强退 自动重连 登录冲突 startup sign-in launch helper connect reconnect tray advanced force quit conflict',
     release:'关于 版本 检查更新 发布说明 about check for updates github release codex powertools'
   }
   const normalized=text=>text.normalize('NFKC').toLowerCase().trim()
@@ -100,6 +101,7 @@
           const show=id=>match(normalized([title,label,keywords[id]].join(' ')))
           if(section==='detection'&&show('detection')){extra=detectionPanel();attrs=' data-detection';hits++}
           if(section==='migration'&&show('migration')){extra=importPanel();hits++}
+          if(section==='startup'&&show('startup')){extra=startupPanel();attrs=' data-startup-panel';hits++}
           if(section==='system'&&(show('release')||fields.some(id=>id==='autoCheck'||id==='autoInstall'))){
             extra=`<div class="option" data-release>${releaseRow()}</div>`;hits++
           }

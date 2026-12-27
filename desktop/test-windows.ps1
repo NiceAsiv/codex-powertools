@@ -35,7 +35,11 @@ try {
   Start-Sleep -Seconds 3
   do {
     Start-Sleep -Milliseconds 1700
-    $result=& $runtime "$PSScriptRoot\dist\main.mjs" $port --once --check-renderer
+    $priorPath=$env:PT_BROWSER_PATH
+    try {
+      $env:PT_BROWSER_PATH=$script:ptBrowserPath
+      $result=& $runtime "$PSScriptRoot\dist\main.mjs" $port --once --check-renderer
+    } finally { $env:PT_BROWSER_PATH=$priorPath }
     $ready=$LASTEXITCODE -eq 0 -and $result
     if($result -and "$result" -ne $previous){
       $previous="$result"

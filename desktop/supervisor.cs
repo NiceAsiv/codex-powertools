@@ -13,6 +13,55 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Xml;
 
+// Installer and tray share one ownership check for the optional per-user shortcut.
+internal static class TrayStartup {
+    const string Description = "Codex PowerTools (codex-powertools-tray)";
+    const string Tray = "PowerTools.Tray.exe";
+    public const string Shortcut = "Codex PowerTools.lnk";
+
+    public static bool Link(string file, string root, bool create) {
+        var tray = Path.Combine(root,Tray);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+        try {
+            dynamic link = shell.CreateShortcut(file);
+            try {
+                if (create) {
+                    link.TargetPath = tray;
+                    link.Description = Description;
+                    link.Arguments = "--login";
+                    link.IconLocation = tray + ",0";
+                    link.WorkingDirectory = root;
+                    link.Save();
+                }
+                return string.Equals((string)link.TargetPath,tray,StringComparison.OrdinalIgnoreCase)
+                    && (string)link.Description == Description && (string)link.Arguments == "--login";
+            } finally { Marshal.FinalReleaseComObject(link); }
+        } finally { Marshal.FinalReleaseComObject(shell); }
+    }
+
+    public static bool Enabled(string startup, string root) {
+        string file = Path.Combine(startup, Shortcut);
+        return Path.IsPathRooted(startup) && File.Exists(file) &&
+            (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0 && Link(file, root, false);
+    }
+
+    public static void Set(string startup, string root, bool enable) {
+        if (!Path.IsPathRooted(startup)) throw new InvalidDataException();
+        var file = Path.Combine(startup, Shortcut);
+        if (File.Exists(file)) {
+            if (!Enabled(startup, root)) throw new IOException("Unrelated startup shortcut");
+            if (!enable) File.Delete(file);
+        } else if (enable) {
+            Directory.CreateDirectory(startup);
+            string pending = Path.Combine(root, Guid.NewGuid().ToString("N") + ".lnk");
+            try {
+                if (!Link(pending, root, true)) throw new IOException("Invalid startup shortcut");
+                File.Copy(pending, file, false);
+            } finally { File.Delete(pending); }
+        }
+    }
+}
+
 public sealed class InstanceKey : IEquatable<InstanceKey> {
     public readonly int Pid;
     public readonly long BirthFileTime;
@@ -107,6 +156,179 @@ public sealed class ClientInstance {
     public IntPtr MainWindow;
     public bool HasVisibleWindow;
     public string WindowBlock;
+    public QuitFocus QuitTarget;
+}
+
+// A foreground Electron splash can own focus before shortcuts are handled.
+// Wait for a primary renderer milestone before the normal quit checks.
+internal sealed class DesktopStartup {
+    readonly string root;
+    InstanceKey owner;
+    string file;
+    long offset;
+    const int MaxBytes = 1024 * 1024;
+    const int Block = 256 * 1024;
+    const string Prefix = " info [electron-message-handler] client.performance.span ";
+    internal string Marker { get; private set; }
+
+    internal DesktopStartup() : this(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Packages", Win32Native.CodexFamily, @"LocalCache\Local\Codex\Logs")) {}
+    internal DesktopStartup(string root) { this.root = root; }
+
+    string FindLog(DateTime date) {
+        string dir = Path.Combine(root, date.ToString("yyyy'/'MM'/'dd", CultureInfo.InvariantCulture));
+        if (!Directory.Exists(dir) || (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) return null;
+        string suffix = "-" + owner.Pid.ToString(CultureInfo.InvariantCulture) + "-t0-i1-";
+        foreach (string path in Directory.EnumerateFiles(dir, "codex-desktop-*" + suffix + "??????-0.log")) {
+            var info = new FileInfo(path);
+            if ((info.Attributes & FileAttributes.ReparsePoint) == 0 && info.CreationTimeUtc >= owner.BornUtc &&
+                info.Name.IndexOf(suffix, StringComparison.Ordinal) >= 0) return path;
+        }
+        return null;
+    }
+
+    static string Milestone(string line, DateTime born, DateTime now) {
+        DateTime timestamp;
+        if (line.IndexOf(Prefix, StringComparison.Ordinal) != 24 ||
+            !DateTime.TryParseExact(line.Substring(0, 24), "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp) ||
+            timestamp < born || timestamp > now) return null;
+        string fields = line.TrimEnd('\r') + " ";
+        if (!fields.Contains(" rendererWindowAppearance=primary ")) return null;
+        if (fields.Contains(" name=home_composer_editable ")) return "composer";
+        if (fields.Contains(" name=app_start ")) return "app-start";
+        return null;
+    }
+
+    // Only poll a new plain instance. Consume complete lines incrementally,
+    // retain no log contents and never hold a file open across tray ticks.
+    internal bool Ready(InstanceKey key, DateTime now) {
+        if (!key.Equals(owner)) {
+            owner = key;
+            Marker = file = null;
+            offset = 0;
+        }
+        if (Marker != null) return true;
+        if (offset >= MaxBytes) return false;
+        try {
+            if (file == null) {
+                file = FindLog(key.BornUtc);
+                if (file == null && now.Date != key.BornUtc.Date) file = FindLog(now);
+            }
+            if (file == null || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) return false;
+            using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+                long end = Math.Min(stream.Length, MaxBytes);
+                if (end < offset) offset = 0;
+                if (end == offset) return false;
+                stream.Position = offset;
+                var buffer = new byte[(int)Math.Min(end - offset, Block)];
+                int count = stream.Read(buffer, 0, buffer.Length);
+                int start = 0;
+                for (int i = 0; i < count; i++) {
+                    if (buffer[i] != '\n') continue;
+                    int length = i - start;
+                    if (length >= 24 + Prefix.Length && length <= 8192 && buffer[start+24] == ' ') {
+                        Marker = Milestone(Encoding.UTF8.GetString(buffer, start, length), key.BornUtc, now);
+                        if (Marker != null) return true;
+                    }
+                    start = i + 1;
+                }
+                offset += start == 0 && (count == Block || offset + count == MaxBytes) ? count : start;
+            }
+        } catch (IOException) { file = null; offset = 0; }
+          catch (UnauthorizedAccessException) { file = null; offset = 0; }
+        return false;
+    }
+}
+
+// The Windows client assigns Ctrl+Q to Quit. Closing the last window may
+// instead hide it. Never focus a window or deliver a shortcut in the background.
+public sealed class QuitFocus {
+    public readonly IntPtr Window, Focus;
+    public readonly uint InputTime;
+    public QuitFocus(IntPtr window, IntPtr focus, uint inputTime) {
+        Window = window; Focus = focus; InputTime = inputTime;
+    }
+    public bool Matches(QuitFocus other) {
+        return other != null && Window == other.Window && Focus == other.Focus && InputTime == other.InputTime;
+    }
+}
+
+internal static class ForegroundQuit {
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo {
+        public uint Size, Flags;
+        public IntPtr Active, Focus, Capture, Menu, MoveSize, Caret;
+        public int Left, Top, Right, Bottom;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct LastInput { public uint Size, Time; }
+    // INPUT's union has the size/alignment of MOUSEINPUT on both x86 and x64.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Mouse { public int X, Y; public uint Data, Flags, Time; public UIntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Key { public ushort Code, Scan; public uint Flags, Time; public UIntPtr Extra; }
+    [StructLayout(LayoutKind.Explicit)]
+    struct Data {
+        [FieldOffset(0)] public Key Key;
+        [FieldOffset(0)] public Mouse Mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct Input {
+        public uint Type;
+        public Data Data;
+        public Input(ushort code, bool up) {
+            Type = 1;
+            Data = new Data { Key = new Key { Code = code, Flags = up ? 2u : 0u } };
+        }
+    }
+    static readonly Input[] Quit = {
+        new Input(0x11, false), new Input(0x51, false), new Input(0x51, true), new Input(0x11, true)
+    };
+    // Mouse buttons, Shift/Ctrl/Alt, Q and the two Windows keys.
+    static readonly int[] BlockingKeys = { 1, 2, 4, 5, 6, 0x10, 0x11, 0x12, 0x51, 0x5B, 0x5C };
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr w);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr w);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr w, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder text, int max);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern uint SendInput(uint count, Input[] inputs, int size);
+
+    public static QuitFocus Capture(int pid, IntPtr window) {
+        if (window == IntPtr.Zero || window != GetForegroundWindow()) return null;
+        uint owner;
+        var gui = new GuiInfo { Size = (uint)Marshal.SizeOf(typeof(GuiInfo)) };
+        var name = new StringBuilder(64);
+        if (GetWindowThreadProcessId(window, out owner) == 0 || owner != pid ||
+            IsIconic(window) || !IsWindowEnabled(window) || IsHungAppWindow(window) ||
+            GetClassName(window, name, name.Capacity) == 0 || name.ToString() != "Chrome_WidgetWin_1" ||
+            !GetGUIThreadInfo(0, ref gui) || gui.Active != window || (gui.Flags & ~1u) != 0 ||
+            gui.Menu != IntPtr.Zero || gui.Capture != IntPtr.Zero || gui.MoveSize != IntPtr.Zero ||
+            gui.Focus == IntPtr.Zero || GetAncestor(gui.Focus, 2) != window ||
+            GetWindowThreadProcessId(gui.Focus, out owner) == 0 || owner != pid) return null;
+        // Sample only while this exact client owns focus. Never use desktop
+        // activity to infer session state, and never read text or record keys.
+        var last = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
+        if (!GetLastInputInfo(ref last)) return null;
+        foreach (int vk in BlockingKeys) if (GetAsyncKeyState(vk) < 0) return null;
+        return GetForegroundWindow() == window ? new QuitFocus(window, gui.Focus, last.Time) : null;
+    }
+
+    public static string Request(int pid, QuitFocus target) {
+        if (target == null || !target.Matches(Capture(pid, target.Window))) return "focus-changed";
+        // SendInput has no HWND parameter. Minimize the race with a last
+        // foreground check and a single batch. Never replay a partial batch.
+        int size = Marshal.SizeOf(typeof(Input));
+        if (GetForegroundWindow() != target.Window) return "focus-changed";
+        uint sent = SendInput((uint)Quit.Length, Quit, size);
+        return sent == Quit.Length ? "sent" : sent == 0 ? "rejected" : "partial";
+    }
 }
 
 public sealed class StoreAppInfo {
@@ -154,6 +376,8 @@ public sealed class PolicyDecision {
 }
 
 public sealed class ProbeSnapshot {
+    public bool RequireQuit;
+    public bool DesktopReady;
     public bool ProbeOk;
     public bool Enabled;
     public bool Paused;
@@ -177,6 +401,9 @@ public sealed class ProbeSnapshot {
 public sealed class SupervisorState {
     public DateTime WatchAfterUtc;
     public DateTime LoginStartUtc;
+    // A sign-in may start Codex once. Seeing any real client spends that
+    // opportunity, even if it exits before the next probe.
+    public bool SignInHandled;
     public long StartedMonoMs;
     public long LastTickMonoMs;
     public DateTime LastTickWallUtc;
@@ -192,6 +419,9 @@ public sealed class SupervisorState {
     public InstanceKey AttemptedInstanceKey;
     public int InstanceAttempts;
     public InstanceKey PausedInstance;
+    public InstanceKey AwaitingHide;
+    public QuitFocus LastFocus;
+    public long FocusSinceMs;
     public bool ReopenClientSeen;
     public readonly List<long> RestartHistoryMonoMs = new List<long>();
 }
@@ -307,6 +537,35 @@ public static class TakeoverPolicy {
     public const int MaxRestartsPerWindow = 6;
     public const int MaxAttemptsPerInstance = 3;
     public const int PlainConfirmRequired = 2;
+    public const int FocusSettleMs = 400;
+
+    // The first window can appear before its input control is ready. Only
+    // accelerate that brief transition, never a busy session or a retry.
+    public static int ForegroundProbeMs(string reason, long stableMs) {
+        if (reason == "quit-focus") return 125;
+        if (reason == "quit-settle" || reason == "confirming-plain")
+            return (int)Math.Max(60, FocusSettleMs - Math.Max(0, stableMs));
+        return 500;
+    }
+    // Never deliver a shortcut to a client long after it started. After the
+    // startup window the tray offers a user-initiated reopen on actual exit.
+    // Allow time for a slow initial window, a 12s quit and one 15s backoff.
+    public static bool CanRequestQuit(ClientInstance inst, DateTime now) {
+        return inst.Kind == ClientKind.Plain && inst.Mode == "no-args" &&
+            now >= inst.Key.BornUtc && (now - inst.Key.BornUtc).TotalSeconds <= 45;
+    }
+
+    public static void RecordUnfinished(SupervisorState st, InstanceKey key, TakeoverResult res, long now) {
+        // A still-visible app may have rejected Quit or opened a confirmation.
+        // Do not keep sending shortcuts into the same visible window.
+        if (res.Outcome == "quit-unconfirmed" || res.Outcome == "quit-partial")
+            st.AwaitingHide = key;
+        if (res.CountAsFailure) {
+            st.ConsecutiveFailures++;
+            st.LastFailureMonoMs = now;
+            st.RestartUnconfirmed = false;
+        }
+    }
     public const long BackoffCapMs = 1800000; // 30 minutes
 
     public static bool IsWakeGap(long monoGapMs, long wallGapMs, long thresholdMs) {
@@ -349,6 +608,21 @@ public static class TakeoverPolicy {
             && (nowUtc - trayBornUtc).TotalSeconds <= 15;
     }
 
+    public static bool IsResident(ProbeSnapshot snap) {
+        if (!snap.ProbeOk || !snap.NodeAttached || !snap.NodeMounted || snap.AttachedInstance == null ||
+            snap.Instances == null || snap.Instances.Count != 1) return false;
+        ClientInstance app = snap.Instances[0];
+        return app.Kind == ClientKind.Enhanced && snap.AttachedInstance.Equals(app.Key) && !app.HasVisibleWindow;
+    }
+
+    // Ordinary clients observed during sign-in belong to the user. This
+    // includes a native activation that wins between the last check and the
+    // Store call. Never reinterpret that same launch as a fresh cold start.
+    public static void PreserveSignInClients(SupervisorState st, DateTime observed) {
+        st.SignInHandled = true;
+        if (observed > st.WatchAfterUtc) st.WatchAfterUtc = observed;
+    }
+
     // Pure state-machine decision function (no I/O, no Thread.Sleep).
     public static PolicyDecision Decide(ProbeSnapshot snap, SupervisorState st) {
         if (st.HasTicked) {
@@ -363,7 +637,21 @@ public static class TakeoverPolicy {
         st.LastTickWallUtc = snap.UtcNow;
 
         var instances = snap.Instances ?? new List<ClientInstance>();
+        if (snap.ProbeOk && instances.Count > 0) {
+            st.SignInHandled = true;
+            if (snap.LoginPending && snap.LoginEnabled && !snap.ResolveLogin)
+                PreserveSignInClients(st, snap.UtcNow);
+        }
 
+        if (!snap.ProbeOk || instances.Count != 1 || instances[0].Kind != ClientKind.Plain ||
+            !instances[0].HasVisibleWindow || !snap.RequireQuit || !snap.DesktopReady ||
+            instances[0].QuitTarget == null || snap.Paused || snap.ReopenArmed ||
+            snap.SessionState != "quiet" || !string.IsNullOrEmpty(instances[0].WindowBlock)) {
+            st.LastFocus = null;
+        } else if (!object.Equals(instances[0].Key, st.PlainTrackedKey) || !instances[0].QuitTarget.Matches(st.LastFocus)) {
+            st.LastFocus = instances[0].QuitTarget;
+            st.FocusSinceMs = snap.MonoNowMs;
+        }
         if (snap.ProbeOk) {
             // Confirm healthy enhanced attachment -> clear unconfirmed failure debt.
             if (instances.Count == 1 && instances[0].Kind == ClientKind.Enhanced &&
@@ -377,6 +665,8 @@ public static class TakeoverPolicy {
             if (st.PausedInstance != null && !ContainsKey(instances, st.PausedInstance)) {
                 st.PausedInstance = null;
             }
+            if (st.AwaitingHide != null && (!ContainsKey(instances, st.AwaitingHide) ||
+                (instances.Count == 1 && !instances[0].HasVisibleWindow))) st.AwaitingHide = null;
             if (st.AttemptedInstanceKey != null && !ContainsKey(instances, st.AttemptedInstanceKey)) {
                 st.AttemptedInstanceKey = null;
                 st.InstanceAttempts = 0;
@@ -405,7 +695,8 @@ public static class TakeoverPolicy {
             if (snap.ReopenArmed && st.ReopenClientSeen) {
                 return PolicyDecision.OpenStore("reopen-after-exit");
             }
-            if (snap.LoginPending && snap.LoginEnabled) {
+            if (snap.LoginPending && snap.LoginEnabled && !st.SignInHandled) {
+                st.SignInHandled = true;
                 return PolicyDecision.OpenStore("login-launch");
             }
             return PolicyDecision.Wait("app-not-running");
@@ -423,6 +714,7 @@ public static class TakeoverPolicy {
 
         if (inst.Kind == ClientKind.Enhanced) {
             if (snap.NodeAttached && snap.AttachedInstance != null && snap.AttachedInstance.Equals(inst.Key)) {
+                if (IsResident(snap)) return PolicyDecision.Wait("resident");
                 return PolicyDecision.Wait(snap.NodeMounted ? "already-attached" : "waiting-for-sidebar");
             }
             if (snap.VerifiedCdpPort > 0) {
@@ -436,16 +728,23 @@ public static class TakeoverPolicy {
             return PolicyDecision.Wait("paused-for-instance");
         }
 
-        bool loginConflict = snap.LoginPending && snap.LoginEnabled && snap.ResolveLogin
+        bool loginConflict = snap.LoginPending && snap.LoginEnabled
             && IsFreshLogin(inst.Key.BornUtc, st.LoginStartUtc, snap.UtcNow)
             && snap.IsAtLogin;
-        // No 30-second age limit: any plain window launched after monitoring began remains eligible
-        // across long user tasks, guardian init, or reopen backoff retries.
+        // A sign-in conflict can also satisfy the cold-start timestamp. Never
+        // let the reconnect preference authorize this instance on a later tick.
+        if (snap.LoginPending && snap.LoginEnabled && !snap.ResolveLogin) {
+            st.PausedInstance = inst.Key;
+            return PolicyDecision.Wait("sign-in-existing");
+        }
         bool coldWatch = snap.WatchNew && inst.Key.BornUtc > st.WatchAfterUtc;
 
         if (!loginConflict && !coldWatch) {
             return PolicyDecision.Skip(snap.WatchNew ? "existing-instance" : "watch-disabled");
         }
+        if (inst.Key.Equals(st.AwaitingHide)) return PolicyDecision.Wait("quit-unconfirmed");
+        if (!loginConflict && snap.RequireQuit && !CanRequestQuit(inst, snap.UtcNow))
+            return PolicyDecision.Wait("quit-manual");
 
         if (snap.MonoNowMs < st.WakeGraceUntilMonoMs) {
             return PolicyDecision.Wait("wake-grace");
@@ -486,6 +785,11 @@ public static class TakeoverPolicy {
             return PolicyDecision.Skip("sessions-" + (string.IsNullOrEmpty(snap.SessionState) ? "unavailable" : snap.SessionState));
         }
 
+        if (!loginConflict && snap.RequireQuit) {
+            if (!snap.DesktopReady) return PolicyDecision.Wait("waiting-desktop-ui");
+            if (st.LastFocus == null) return PolicyDecision.Wait("quit-focus");
+            if (snap.MonoNowMs - st.FocusSinceMs < FocusSettleMs) return PolicyDecision.Wait("quit-settle");
+        }
         return PolicyDecision.Takeover(inst, loginConflict, loginConflict ? "login-conflict" : "cold-takeover");
     }
 
@@ -508,6 +812,18 @@ public interface IHeldProcess : IDisposable {
     bool TerminateVerified();
 }
 
+public sealed class VerifiedEndpoint {
+    public readonly InstanceKey Owner;
+    public readonly int Port;
+    public readonly string BrowserPath;
+
+    public VerifiedEndpoint(InstanceKey owner, int port, string browserPath) {
+        Owner = owner;
+        Port = port;
+        BrowserPath = browserPath;
+    }
+}
+
 public interface ISupervisorHost {
     long MonoNowMs();
     DateTime UtcNow();
@@ -515,18 +831,20 @@ public interface ISupervisorHost {
     StoreAppInfo ResolveStoreApp();
     string ResolveNodeRuntime(StoreAppInfo app);
     bool TryEnumerateInstances(StoreAppInfo app, out List<ClientInstance> instances);
-    int FindVerifiedCdpPort(StoreAppInfo app, int ownerPid, out string portStatus);
+    VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey owner, out string portStatus);
     string InspectSessionActivity();
     bool IsAtLogin(long bornUtcTicks);
     bool HasAnyVisibleAppWindow(int pid);
     IntPtr FindMainAppWindow(int pid);
     string WindowBlockReason(int pid, IntPtr allowed);
+    string RequestQuit(ClientInstance target);
     IHeldProcess OpenVerifiedProcess(InstanceKey key, StoreAppInfo app, bool forTerminate);
     uint ActivateStoreApp(StoreAppInfo app);
-    Process StartNodeRenderer(string nodeExe, int port, string runId);
+    Process StartNodeRenderer(string nodeExe, VerifiedEndpoint endpoint, string runId);
     bool IsEnabled();
     bool IsPaused();
     bool IsWatchEnabled();
+    bool IsColdForceEnabled();
     bool IsLoginConflictEnabled();
     void Sleep(int ms);
     void Trace(string runId, string src, string message);
@@ -748,6 +1066,21 @@ public static class Win32Native {
         return Encoding.Unicode.GetString(strBuf);
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetPackageFamilyName(IntPtr process, ref uint length, StringBuilder family);
+
+    static bool MatchesStoreImage(IntPtr process, StoreAppInfo app, string image) {
+        if (string.IsNullOrEmpty(image)) return false;
+        if (app != null && string.Equals(image, app.ExePath, StringComparison.OrdinalIgnoreCase)) return true;
+        // During an update the active version may predate the current manifest.
+        // A folder name that resembles a Store package is not proof of membership.
+        if (!CommandLineClassifier.IsStoreCodexExecutable(image)) return false;
+        uint size = 256;
+        var family = new StringBuilder((int)size);
+        return GetPackageFamilyName(process, ref size, family) == 0 &&
+            string.Equals(family.ToString(), CodexFamily, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static bool TryEnumerateCodexInstances(StoreAppInfo app, int currentSessionId, out List<ClientInstance> instances) {
         instances = new List<ClientInstance>();
         IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -787,9 +1120,7 @@ public static class Win32Native {
                         if (!IsHandleAlive(h)) continue;
                         return false;
                     }
-                    bool matches = (app != null && image.Equals(app.ExePath, StringComparison.OrdinalIgnoreCase))
-                        || CommandLineClassifier.IsStoreCodexExecutable(image);
-                    if (!matches) continue;
+                    if (!MatchesStoreImage(h, app, image)) continue;
 
                     long birth = ReadBirthFileTime(h);
                     if (birth <= 0) {
@@ -827,87 +1158,115 @@ public static class Win32Native {
         }
     }
 
-    public static bool IsLoopbackPortOwnedByPid(int port, int ownerPid) {
-        if (port < 1 || port > 65535 || ownerPid <= 0) return false;
+    // Query both owner tables. A wildcard row must never satisfy a loopback check,
+    // including when a valid IPv4 row appears first.
+    static byte[] ListenerTable(uint family) {
         uint size = 0;
-        uint rc = GetExtendedTcpTable(null, ref size, false, 2, 3, 0); // AF_INET=2, TCP_TABLE_OWNER_PID_LISTENER=3
-        if (rc != 122 || size < 4 || size > 16 * 1024 * 1024) return false;
-        byte[] table = new byte[size];
-        rc = GetExtendedTcpTable(table, ref size, false, 2, 3, 0);
-        if (rc != 0 || size < 4) return false;
-        uint count = BitConverter.ToUInt32(table, 0);
-        const int rowSize = 24;
-        if (count > (size - 4) / rowSize) return false;
-        for (uint i = 0; i < count; i++) {
-            int o = 4 + (int)(i * rowSize);
-            uint state = BitConverter.ToUInt32(table, o);
-            if (state != 2) continue; // LISTEN
-            bool loopback = table[o + 4] == 127 && table[o + 5] == 0 && table[o + 6] == 0 && table[o + 7] == 1;
-            bool wildcard = table[o + 4] == 0 && table[o + 5] == 0 && table[o + 6] == 0 && table[o + 7] == 0;
-            if (!loopback && !wildcard) continue;
-            int localPort = (table[o + 8] << 8) | table[o + 9];
-            uint pid = BitConverter.ToUInt32(table, o + 20);
-            if (localPort == port && (int)pid == ownerPid) return true;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (GetExtendedTcpTable(null, ref size, false, family, 3, 0) != 122 ||
+                size < 4 || size > 16 * 1024 * 1024) return null;
+            byte[] table = new byte[size];
+            uint rc = GetExtendedTcpTable(table, ref size, false, family, 3, 0);
+            if (rc == 0 && size >= 4 && size <= table.Length) return table;
+            if (rc != 122) return null;
         }
-        return false;
+        return null;
     }
 
-    public static int FindVerifiedCdpPort(StoreAppInfo app, int ownerPid, out string status) {
+    internal static bool AcceptListeners(byte[] table, bool v6, int port, int ownerPid) {
+        if (table == null || table.Length < 4 || port < 1 || port > 65535 || ownerPid <= 0) return false;
+        int count = BitConverter.ToInt32(table, 0), row = v6 ? 56 : 24;
+        if (count < 0 || count > (table.Length - 4) / row) return false;
+        int matches = 0;
+        for (int i = 0; i < count; i++) {
+            int start = 4 + i * row;
+            int offset = start + (v6 ? 20 : 8);
+            if (((table[offset] << 8) | table[offset+1]) != port) continue;
+            if (BitConverter.ToInt32(table, start + (v6 ? 48 : 0)) != 2 ||
+                BitConverter.ToInt32(table, start + row - 4) != ownerPid || ++matches != 1) return false;
+            int addr = start + (v6 ? 0 : 4), last = v6 ? 15 : 3;
+            for (int j = 0; j <= last; j++) {
+                byte expected = (byte)(j == last ? 1 : !v6 && j == 0 ? 127 : 0);
+                if (table[addr+j] != expected) return false;
+            }
+        }
+        // We connect only over IPv4. An optional ::1 on the same port must have the same owner.
+        return v6 || matches == 1;
+    }
+
+    public static bool IsLoopbackPortOwnedByPid(int port, int ownerPid) {
+        return AcceptListeners(ListenerTable(2), false, port, ownerPid) &&
+               AcceptListeners(ListenerTable(23), true, port, ownerPid);
+    }
+
+    static string ReadBounded(Stream input, int limit) {
+        var bytes = new byte[limit + 1];
+        int pos = 0, n;
+        while ((n = input.Read(bytes, pos, bytes.Length - pos)) > 0) {
+            pos += n;
+            if (pos > limit) throw new InvalidDataException();
+        }
+        return new UTF8Encoding(false, true).GetString(bytes, 0, pos);
+    }
+
+    internal static bool ReadPortRecord(string path, out int port, out string browserPath) {
+        port = 0;
+        browserPath = null;
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+        string text;
+        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+            text = ReadBounded(fs, 512);
+        }
+        var match = Regex.Match(text, @"\A([1-9][0-9]{0,4})\r?\n(/devtools/browser/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})(?:\r?\n)?\z");
+        if (!match.Success || !int.TryParse(match.Groups[1].Value, out port) || port > 65535) return false;
+        browserPath = match.Groups[2].Value;
+        return true;
+    }
+
+    internal static bool MatchesEndpoint(string body, int port, string browserPath) {
+        if (string.IsNullOrEmpty(body) || body.Length > 16384) return false;
+        try {
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 16384, RecursionLimit = 8 };
+            var obj = json.DeserializeObject(body) as Dictionary<string, object>;
+            object value;
+            string expected = "ws://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture) + browserPath;
+            return obj != null && obj.TryGetValue("webSocketDebuggerUrl", out value) &&
+                string.Equals(value as string, expected, StringComparison.Ordinal);
+        } catch (Exception) { return false; }
+    }
+
+    public static VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey owner, out string status) {
         status = "no-port-file";
-        if (app == null || app.Profiles == null) return 0;
-        var suffixes = new string[] { @"web\Codex\DevToolsActivePort", "DevToolsActivePort" };
-        for (int s = 0; s < suffixes.Length; s++) {
-            for (int p = 0; p < app.Profiles.Length; p++) {
-                string path = Path.Combine(app.Profiles[p], suffixes[s]);
+        if (app == null || app.Profiles == null || owner == null) return null;
+        foreach (string suffix in new[] { @"web\Codex\DevToolsActivePort", "DevToolsActivePort" }) {
+            foreach (string profile in app.Profiles) {
+                string path = Path.Combine(profile, suffix);
                 if (!File.Exists(path)) continue;
                 try {
                     status = "invalid-record";
-                    string[] lines = ReadLinesShared(path, 2);
-                    if (lines.Length < 2) continue;
-                    string portLine = lines[0].Trim();
-                    string wsPath = lines[1].Trim();
-                    int port;
-                    if (!int.TryParse(portLine, NumberStyles.None, CultureInfo.InvariantCulture, out port) ||
-                        port < 1 || port > 65535) continue;
-                    if (!Regex.IsMatch(wsPath, @"^/devtools/browser/[\da-f-]+$", RegexOptions.IgnoreCase)) continue;
-
+                    int port; string wsPath;
+                    if (!ReadPortRecord(path, out port, out wsPath)) continue;
                     status = "no-matching-listener";
-                    if (!IsLoopbackPortOwnedByPid(port, ownerPid)) continue;
-
+                    if (!IsLoopbackPortOwnedByPid(port, owner.Pid)) continue;
                     status = "endpoint-unavailable";
                     var req = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/json/version");
                     req.Method = "GET";
                     req.AllowAutoRedirect = false;
                     req.Proxy = null;
-                    req.Timeout = 1500;
-                    req.ReadWriteTimeout = 1500;
-                    using (var resp = (HttpWebResponse)req.GetResponse())
-                    using (var reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) {
-                        string body = reader.ReadToEnd();
+                    req.KeepAlive = false;
+                    req.Timeout = req.ReadWriteTimeout = 1500;
+                    using (var resp = (HttpWebResponse)req.GetResponse()) {
                         status = "identity-mismatch";
-                        string expected = "\"ws://127.0.0.1:" + port + wsPath + "\"";
-                        if (body.IndexOf(expected, StringComparison.OrdinalIgnoreCase) >= 0) {
-                            status = "verified";
-                            return port;
-                        }
+                        if (resp.StatusCode != HttpStatusCode.OK || resp.ContentLength > 16384 ||
+                            !MatchesEndpoint(ReadBounded(resp.GetResponseStream(),16384),port,wsPath)) continue;
+                        if (!IsLoopbackPortOwnedByPid(port, owner.Pid)) continue;
+                        status = "verified";
+                        return new VerifiedEndpoint(owner, port, wsPath);
                     }
                 } catch (Exception) { }
             }
         }
-        return 0;
-    }
-
-    static string[] ReadLinesShared(string path, int maxLines) {
-        var list = new List<string>(maxLines);
-        using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (var sr = new StreamReader(fs, Encoding.UTF8)) {
-            while (list.Count < maxLines) {
-                string line = sr.ReadLine();
-                if (line == null) break;
-                list.Add(line);
-            }
-        }
-        return list.ToArray();
+        return null;
     }
 
     public static IHeldProcess OpenVerifiedProcess(InstanceKey key, StoreAppInfo app, int currentSessionId, bool forTerminate) {
@@ -922,10 +1281,7 @@ public static class Win32Native {
             long birth = ReadBirthFileTime(h);
             if (birth != key.BirthFileTime) return null;
             string image = ReadImagePath(h);
-            bool imageOk = (app != null && !string.IsNullOrEmpty(app.ExePath) &&
-                string.Equals(image, app.ExePath, StringComparison.OrdinalIgnoreCase))
-                || CommandLineClassifier.IsStoreCodexExecutable(image);
-            if (!imageOk) return null;
+            if (!MatchesStoreImage(h, app, image)) return null;
             uint procSession;
             if (!ProcessIdToSessionId((uint)key.Pid, out procSession) || (int)procSession != currentSessionId) return null;
             keep = true;
@@ -1084,8 +1440,18 @@ public sealed class NativeSupervisorHost : ISupervisorHost {
         return Win32Native.TryEnumerateCodexInstances(app, sessionId, out instances);
     }
 
-    public int FindVerifiedCdpPort(StoreAppInfo app, int ownerPid, out string portStatus) {
-        return Win32Native.FindVerifiedCdpPort(app, ownerPid, out portStatus);
+    public VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey owner, out string portStatus) {
+        portStatus = "identity-mismatch";
+        if (app == null) return null;
+        using (var held = OpenVerifiedProcess(owner, app, false)) {
+            if (held == null || !held.VerifyStillMatches(sessionId)) return null;
+            var endpoint = Win32Native.FindVerifiedCdpPort(app, owner, out portStatus);
+            if (endpoint != null && !held.VerifyStillMatches(sessionId)) {
+                portStatus = "identity-mismatch";
+                return null;
+            }
+            return endpoint;
+        }
     }
 
     public string InspectSessionActivity() {
@@ -1107,6 +1473,9 @@ public sealed class NativeSupervisorHost : ISupervisorHost {
     public bool HasAnyVisibleAppWindow(int pid) { return LoginCheck.HasAnyVisibleAppWindow(pid); }
     public IntPtr FindMainAppWindow(int pid) { return LoginCheck.FindMainAppWindow(pid); }
     public string WindowBlockReason(int pid, IntPtr allowed) { return LoginCheck.BlockReason(pid, allowed); }
+    public string RequestQuit(ClientInstance target) {
+        return ForegroundQuit.Request(target.Key.Pid, target.QuitTarget);
+    }
 
     public IHeldProcess OpenVerifiedProcess(InstanceKey key, StoreAppInfo app, bool forTerminate) {
         return Win32Native.OpenVerifiedProcess(key, app, sessionId, forTerminate);
@@ -1116,20 +1485,30 @@ public sealed class NativeSupervisorHost : ISupervisorHost {
         return StoreLaunch.Activate(app.AppId, CommandLineClassifier.PtFlags, false);
     }
 
-    public Process StartNodeRenderer(string nodeExe, int port, string runId) {
-        string args = "\"" + Path.Combine(root, "main.mjs") + "\" " +
-            port.ToString(CultureInfo.InvariantCulture) + " --managed " + runId;
-        return Process.Start(new ProcessStartInfo(nodeExe, args) {
-            WorkingDirectory = root,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden
-        });
+    public Process StartNodeRenderer(string nodeExe, VerifiedEndpoint endpoint, string runId) {
+        var app = ResolveStoreApp();
+        if (app == null || endpoint == null || IsPaused() || !IsEnabled()) return null;
+        using (var owner = OpenVerifiedProcess(endpoint.Owner, app, false)) {
+            if (owner == null || !Win32Native.IsLoopbackPortOwnedByPid(endpoint.Port, endpoint.Owner.Pid) ||
+                !owner.VerifyStillMatches(sessionId)) return null;
+            string args = "\"" + Path.Combine(root, "main.mjs") + "\" " +
+                endpoint.Port.ToString(CultureInfo.InvariantCulture) + " --managed " + runId + " --tray";
+            var start = new ProcessStartInfo(nodeExe, args) {
+                WorkingDirectory = root, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
+                CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+            };
+            // Only this child receives the identity. No command-line or log copy.
+            start.EnvironmentVariables["PT_BROWSER_PATH"] = endpoint.BrowserPath;
+            start.EnvironmentVariables["PT_TRAY_PREFS"] = "1";
+            start.EnvironmentVariables.Remove("NODE_USE_ENV_PROXY");
+            return Process.Start(start);
+        }
     }
 
     public bool IsEnabled() { return File.Exists(Path.Combine(root, "launcher.enabled")); }
     public bool IsPaused() { return isPausedFn(); }
     public bool IsWatchEnabled() { return isWatchFn(); }
+    public bool IsColdForceEnabled() { return IsWatchEnabled() && File.Exists(Path.Combine(root, "new-window-force.enabled")); }
     public bool IsLoginConflictEnabled() { return isLoginConflictFn(); }
     public void Sleep(int ms) { Thread.Sleep(ms); }
     public void Trace(string runId, string src, string message) { traceSink(runId, src, message); }
@@ -1150,6 +1529,20 @@ public sealed class NativeSupervisorHost : ISupervisorHost {
         } catch (IOException) { }
     }
 
+    public void ClearStalePid(int expectedPid, List<ClientInstance> live) {
+        try {
+            string path = Path.Combine(root, "attached.pid");
+            if (!File.Exists(path)) return;
+            int pid;
+            if (!int.TryParse(File.ReadAllText(path).Trim(), out pid)) return;
+            if (expectedPid != 0 && expectedPid != pid) return;
+            if (live != null && live.Exists(delegate(ClientInstance item) {
+                return item.Kind == ClientKind.Enhanced && item.Key.Pid == pid;
+            })) return;
+            File.Delete(path);
+        } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
     public void ClearAttachedPid() {
         try {
             string p = Path.Combine(root, "attached.pid");
@@ -1168,6 +1561,7 @@ public sealed class TakeoverResult {
 }
 
 public sealed class TakeoverExecutor {
+    public int QuitTimeoutMs = 12000;
     public int PollIntervalMs = 150;
     public int HiddenSettleWatchMs = 1800;
     public int HiddenSettleLoginMs = 3000;
@@ -1185,32 +1579,43 @@ public sealed class TakeoverExecutor {
         this.host = host;
     }
 
-    public TakeoverResult AttachExisting(ClientInstance target, int port, string runId) {
+    TakeoverResult StartVerified(ClientInstance target, string nodeExe, VerifiedEndpoint endpoint, string runId) {
+        if (!host.IsEnabled() || host.IsPaused() || !target.Key.Equals(endpoint.Owner))
+            return new TakeoverResult { Outcome = "cancelled" };
+        host.ReportStatus("connected");
+        Process node = host.StartNodeRenderer(nodeExe, endpoint, runId);
+        if (node == null) {
+            host.ReportStatus("startup-error");
+            return new TakeoverResult { Outcome = "runtime-start-failed", CountAsFailure = true };
+        }
+        host.WriteAttachedPid(target.Key.Pid);
+        host.Trace(runId, "supervisor", "attached=" + target.Key.Pid);
+        return new TakeoverResult { Succeeded = true, Outcome = "attached", NodeProcess = node, AttachedInstance = target.Key };
+    }
+
+    public TakeoverResult AttachExisting(ClientInstance target, string runId) {
         StoreAppInfo app = host.ResolveStoreApp();
+        List<ClientInstance> live;
+        if (app == null || !host.IsEnabled() || host.IsPaused() || !host.TryEnumerateInstances(app, out live) ||
+            live.Count != 1 || live[0].Kind != ClientKind.Enhanced || !live[0].Key.Equals(target.Key))
+            return new TakeoverResult { Outcome = "client-changed" };
+        string portStatus;
+        var endpoint = host.FindVerifiedCdpPort(app, target.Key, out portStatus);
+        if (endpoint == null) {
+            host.Trace(runId, "supervisor", "event=attach-skip portStatus=" + portStatus);
+            return new TakeoverResult { Outcome = "port-unavailable" };
+        }
         string nodeExe = host.ResolveNodeRuntime(app);
         if (string.IsNullOrEmpty(nodeExe)) {
             host.Trace(runId, "supervisor", "blocked=runtime-unavailable");
             host.ReportStatus("not-enhanced");
-            return new TakeoverResult { Succeeded = false, Outcome = "runtime-unavailable", CountAsFailure = true };
+            return new TakeoverResult { Outcome = "runtime-unavailable", CountAsFailure = true };
         }
-        host.WriteAttachedPid(target.Key.Pid);
-        host.ReportStatus("connected");
-        host.Trace(runId, "supervisor", "event=attach pid=" + target.Key.Pid);
-        Process node = host.StartNodeRenderer(nodeExe, port, runId);
-        if (node == null) {
-            host.ReportStatus("startup-error");
-            return new TakeoverResult { Succeeded = false, Outcome = "runtime-start-failed", CountAsFailure = true };
-        }
-        return new TakeoverResult {
-            Succeeded = true,
-            Outcome = "attached",
-            NodeProcess = node,
-            AttachedInstance = target.Key
-        };
+        return StartVerified(target, nodeExe, endpoint, runId);
     }
 
     public TakeoverResult OpenAndAttach(string runId, string reason) {
-        if (!host.IsEnabled()) {
+        if (!host.IsEnabled() || host.IsPaused()) {
             host.ReportStatus("cancelled");
             return new TakeoverResult { Succeeded = false, Outcome = "cancelled" };
         }
@@ -1227,7 +1632,7 @@ public sealed class TakeoverExecutor {
             return new TakeoverResult { Succeeded = false, Outcome = "runtime-unavailable", CountAsFailure = true };
         }
         List<ClientInstance> live;
-        if (!host.TryEnumerateInstances(app, out live) || live.Count != 0) {
+        if (!host.TryEnumerateInstances(app, out live) || live == null || live.Count != 0) {
             host.Trace(runId, "supervisor", "blocked=competing-client reason=" + reason);
             host.ReportStatus("cancelled");
             return new TakeoverResult { Succeeded = false, Outcome = "competing-client" };
@@ -1235,8 +1640,17 @@ public sealed class TakeoverExecutor {
         return ActivateAndAttach(app, nodeExe, runId);
     }
 
+    bool Permitted(bool login, bool manual) {
+        return host.IsEnabled() && !host.IsPaused() &&
+            (manual || (login ? host.IsLoginConflictEnabled() : host.IsWatchEnabled()));
+    }
+
+    bool CanTerminate(bool login, bool manual) {
+        return !manual && Permitted(login, false) && (login || host.IsColdForceEnabled());
+    }
+
     public TakeoverResult ExecuteTakeover(ClientInstance target, bool isLoginConflict, bool manual, string runId, Action onCommitRestart = null) {
-        if (!host.IsEnabled() || (!manual && host.IsPaused())) {
+        if (!Permitted(isLoginConflict, manual)) {
             return new TakeoverResult { Succeeded = false, Outcome = "cancelled" };
         }
         StoreAppInfo app = host.ResolveStoreApp();
@@ -1258,12 +1672,8 @@ public sealed class TakeoverExecutor {
             return new TakeoverResult { Succeeded = false, Outcome = "client-changed" };
         }
 
-        if (!manual) {
-            bool switchOn = isLoginConflict ? host.IsLoginConflictEnabled() : host.IsWatchEnabled();
-            if (!switchOn) {
-                host.Trace(runId, "supervisor", "blocked=switch-off");
-                return new TakeoverResult { Succeeded = false, Outcome = "switch-off" };
-            }
+        {
+            // Every path, including a manual request, uses the same busy guard.
             string activity = host.InspectSessionActivity();
             host.Trace(runId, "supervisor", "event=session-check phase=before-close state=" + activity);
             if (activity != "quiet") {
@@ -1272,7 +1682,15 @@ public sealed class TakeoverExecutor {
             }
         }
 
-        using (IHeldProcess held = host.OpenVerifiedProcess(target.Key, app, true)) {
+        // A preflighted Quit never escalates to WM_CLOSE or termination even
+        // if an advanced setting changes while the client is shutting down.
+        bool useQuit = !isLoginConflict && !manual && target.QuitTarget != null;
+        bool mayTerminate = !useQuit && CanTerminate(isLoginConflict, manual);
+        if (!mayTerminate && !useQuit) {
+            host.Trace(runId, "supervisor", "blocked=no-quit-target");
+            return new TakeoverResult { Outcome = "quit-manual" };
+        }
+        using (IHeldProcess held = host.OpenVerifiedProcess(target.Key, app, mayTerminate)) {
             if (held == null || !held.VerifyStillMatches(host.CurrentSessionId())) {
                 host.Trace(runId, "supervisor", "blocked=identity-changed");
                 return new TakeoverResult { Succeeded = false, Outcome = "identity-changed" };
@@ -1291,24 +1709,50 @@ public sealed class TakeoverExecutor {
                 }
             }
 
-            if (onCommitRestart != null) onCommitRestart();
-            host.ReportStatus(isLoginConflict ? "login-wait" : "cold-wait");
+            if (!Permitted(isLoginConflict, manual) || !held.VerifyStillMatches(host.CurrentSessionId()))
+                return new TakeoverResult { Outcome = "cancelled" };
             long closeSentMs = host.MonoNowMs();
-            bool sentClose = false;
-            if (mainHwnd != IntPtr.Zero) {
-                sentClose = held.RequestClose(mainHwnd);
+            if (useQuit) {
+                // Recheck after session scanning. Retain the ORIGINAL focus
+                // sample so typing, focus changes and new dialogs cancel Quit.
+                if (mainHwnd != target.QuitTarget.Window || mainHwnd != target.MainWindow ||
+                    !host.TryEnumerateInstances(app, out fresh) || fresh.Count != 1 ||
+                    !fresh[0].Key.Equals(target.Key) || fresh[0].MainWindow != mainHwnd ||
+                    !fresh[0].HasVisibleWindow || !string.IsNullOrEmpty(fresh[0].WindowBlock) ||
+                    !TakeoverPolicy.CanRequestQuit(fresh[0], host.UtcNow()) ||
+                    !Permitted(false, false) || !held.VerifyStillMatches(host.CurrentSessionId())) {
+                    host.Trace(runId, "supervisor", "blocked=quit-target-changed");
+                    return new TakeoverResult { Outcome = "quit-target-changed" };
+                }
+                if (host.InspectSessionActivity() != "quiet") {
+                    host.Trace(runId, "supervisor", "blocked=busy-before-quit");
+                    return new TakeoverResult { Outcome = "session-busy" };
+                }
+                if (!Permitted(false, false) || !held.VerifyStillMatches(host.CurrentSessionId()) ||
+                    !string.IsNullOrEmpty(host.WindowBlockReason(target.Key.Pid, mainHwnd)))
+                    return new TakeoverResult { Outcome = "quit-target-changed" };
+                string result = host.RequestQuit(target);
+                host.Trace(runId, "supervisor", "event=quit-request method=ctrl-q result=" + result);
+                if (result != "sent")
+                    return new TakeoverResult { Outcome = "quit-" + result, CountAsFailure = result != "focus-changed" };
+            } else if (mainHwnd != IntPtr.Zero) {
+                if (!CanTerminate(isLoginConflict, manual)) return new TakeoverResult { Outcome = "cancelled" };
+                bool sentClose = held.RequestClose(mainHwnd);
                 host.Trace(runId, "supervisor", "event=close-request accepted=" + sentClose);
                 if (!sentClose && !isLoginConflict) {
-                    return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "close-refused", CountAsFailure = true };
+                    return new TakeoverResult { Outcome = "close-refused", CountAsFailure = true };
                 }
             } else {
                 host.Trace(runId, "supervisor", "event=close-request accepted=false reason=no-window");
             }
+            if (onCommitRestart != null) onCommitRestart();
+            host.ReportStatus(isLoginConflict ? "login-wait" : "cold-wait");
 
             int hiddenSettleMs = isLoginConflict ? HiddenSettleLoginMs : HiddenSettleWatchMs;
             int visibleTimeoutMs = isLoginConflict ? VisibleCloseTimeoutLoginMs : VisibleCloseTimeoutWatchMs;
             long hiddenAtMs = 0;
             bool exitedNormally = false;
+            bool dialogSeen = false;
 
             while (true) {
                 if (!held.IsAlive()) {
@@ -1316,19 +1760,34 @@ public sealed class TakeoverExecutor {
                     host.Trace(runId, "supervisor", "exit=normal");
                     break;
                 }
-                if (!host.IsEnabled() || (!manual && host.IsPaused())) {
+                if (!Permitted(isLoginConflict, manual)) {
                     host.Trace(runId, "supervisor", "blocked=cancelled-during-close");
                     return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "cancelled" };
                 }
 
                 long nowMs = host.MonoNowMs();
                 bool anyVisible = host.HasAnyVisibleAppWindow(target.Key.Pid);
+                if (useQuit) {
+                    // Electron may take several seconds to drain work and can
+                    // cancel Quit. Never dismiss a prompt or start a competitor.
+                    if (!dialogSeen && anyVisible && hiddenAtMs == 0 &&
+                        !string.IsNullOrEmpty(host.WindowBlockReason(target.Key.Pid, mainHwnd))) {
+                        host.Trace(runId, "supervisor", "event=waiting-quit-dialog");
+                        dialogSeen = true;
+                    }
+                    if (nowMs - closeSentMs >= QuitTimeoutMs) {
+                        string outcome = anyVisible || dialogSeen ? "quit-unconfirmed" : "resident-kept";
+                        host.Trace(runId, "supervisor", "blocked=" + outcome);
+                        host.ReportStatus(outcome);
+                        return new TakeoverResult { RestartCommitted = true, Outcome = outcome, CountAsFailure = true };
+                    }
+                }
                 if (!anyVisible) {
                     if (hiddenAtMs == 0) {
                         hiddenAtMs = nowMs;
                         host.Trace(runId, "supervisor", "event=window-hidden ms=" + (nowMs - closeSentMs));
                     }
-                    if ((nowMs - hiddenAtMs) >= hiddenSettleMs) {
+                    if (!useQuit && (nowMs - hiddenAtMs) >= hiddenSettleMs) {
                         break;
                     }
                 } else {
@@ -1339,25 +1798,26 @@ public sealed class TakeoverExecutor {
                         host.ReportStatus("not-enhanced");
                         return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "window-reopened", CountAsFailure = true };
                     }
-                    if ((nowMs - closeSentMs) >= visibleTimeoutMs) {
+                    if (!useQuit && (nowMs - closeSentMs) >= visibleTimeoutMs) {
                         host.Trace(runId, "supervisor", "blocked=close-not-hidden");
                         host.ReportStatus("not-enhanced");
                         return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "close-not-hidden", CountAsFailure = true };
                     }
                 }
 
-                host.Sleep(PollIntervalMs);
+                // Wait on the already verified process handle. A signalled
+                // handle wakes us immediately. Timeouts still recheck cancel,
+                // visible windows and the original quit deadline above.
+                if (useQuit) held.WaitForExit(PollIntervalMs);
+                else host.Sleep(PollIntervalMs);
             }
 
             if (!exitedNormally) {
                 // Electron stayed resident in tray after hiding its window.
-                // Perform instant re-verification under held handle; NEVER stall 20s while hidden!
-                if (!manual) {
-                    bool switchOn = isLoginConflict ? host.IsLoginConflictEnabled() : host.IsWatchEnabled();
-                    if (!switchOn || !host.IsEnabled() || host.IsPaused()) {
-                        host.Trace(runId, "supervisor", "blocked=switch-off-post-hide");
-                        return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "cancelled" };
-                    }
+                if (!mayTerminate || !CanTerminate(isLoginConflict, manual)) {
+                    host.Trace(runId, "supervisor", "blocked=force-not-authorized");
+                    host.ReportStatus("resident-kept");
+                return new TakeoverResult { RestartCommitted = true, Outcome = "resident-kept", CountAsFailure = true };
                 }
                 if (!held.VerifyStillMatches(host.CurrentSessionId())) {
                     host.Trace(runId, "supervisor", "blocked=identity-changed-post-hide");
@@ -1375,7 +1835,7 @@ public sealed class TakeoverExecutor {
                     host.ReportStatus("not-enhanced");
                     return new TakeoverResult { Succeeded = false, RestartCommitted = true, Outcome = "window-reopened", CountAsFailure = true };
                 }
-                if (!manual) {
+                {
                     string activity = host.InspectSessionActivity();
                     host.Trace(runId, "supervisor", "event=session-check phase=post-hide state=" + activity);
                     if (activity != "quiet") {
@@ -1386,8 +1846,7 @@ public sealed class TakeoverExecutor {
                 }
                 // Session inspection may take hundreds of milliseconds. A taskbar
                 // click, a prompt or a pause during the scan must win this race.
-                if (!host.IsEnabled() || (!manual && (host.IsPaused() ||
-                    !(isLoginConflict ? host.IsLoginConflictEnabled() : host.IsWatchEnabled())))) {
+                if (!CanTerminate(isLoginConflict, manual)) {
                     host.Trace(runId, "supervisor", "blocked=cancelled-after-scan");
                     return new TakeoverResult { RestartCommitted = true, Outcome = "cancelled" };
                 }
@@ -1400,6 +1859,7 @@ public sealed class TakeoverExecutor {
                     host.ReportStatus("not-enhanced");
                     return new TakeoverResult { RestartCommitted = true, Outcome = "window-reopened", CountAsFailure = true };
                 }
+                if (!CanTerminate(isLoginConflict, manual)) return new TakeoverResult { RestartCommitted = true, Outcome = "cancelled" };
                 bool termOk = held.TerminateVerified();
                 bool waited = termOk && held.WaitForExit(TerminateWaitMs);
                 host.Trace(runId, "supervisor", "exit=resident-terminated ended=" + waited);
@@ -1429,18 +1889,20 @@ public sealed class TakeoverExecutor {
                 }
             }
         }
+        if (!Permitted(isLoginConflict, manual))
+            return new TakeoverResult { RestartCommitted = true, Outcome = "cancelled" };
         TakeoverResult activated = ActivateAndAttach(app, nodeExe, runId);
         activated.RestartCommitted = true;
         return activated;
     }
 
     TakeoverResult ActivateAndAttach(StoreAppInfo app, string nodeExe, string runId) {
-        if (!host.IsEnabled()) {
+        if (!host.IsEnabled() || host.IsPaused()) {
             host.ReportStatus("cancelled");
             return new TakeoverResult { Succeeded = false, Outcome = "cancelled" };
         }
         List<ClientInstance> before;
-        if (!host.TryEnumerateInstances(app, out before) || before.Count != 0) {
+        if (!host.TryEnumerateInstances(app, out before) || before == null || before.Count != 0) {
             host.Trace(runId, "supervisor", "blocked=competing-client");
             host.ReportStatus("cancelled");
             return new TakeoverResult { Succeeded = false, Outcome = "competing-client" };
@@ -1468,8 +1930,12 @@ public sealed class TakeoverExecutor {
 
         while (host.MonoNowMs() < deadlineMs) {
             round++;
-            host.Sleep(ActivationPollMs);
-            if (!host.IsEnabled()) {
+            // The Store often hands off its PID before the endpoint is ready.
+            // Keep the verification and timeout unchanged, with a short burst
+            // for the common case, then resume the normal retry cadence.
+            long elapsed = host.MonoNowMs() - startMs;
+            host.Sleep(elapsed < 1200 ? Math.Min(100, ActivationPollMs) : ActivationPollMs);
+            if (!host.IsEnabled() || host.IsPaused()) {
                 host.ReportStatus("cancelled");
                 return new TakeoverResult { Succeeded = false, Outcome = "cancelled" };
             }
@@ -1498,26 +1964,14 @@ public sealed class TakeoverExecutor {
                 return new TakeoverResult { Succeeded = false, Outcome = "client-changed", CountAsFailure = true };
             }
             string portStatus;
-            int port = host.FindVerifiedCdpPort(app, target.Key.Pid, out portStatus);
+            var endpoint = host.FindVerifiedCdpPort(app, target.Key, out portStatus);
             if (portStatus != prevPortStatus || (round % 10) == 0) {
                 host.Trace(runId, "supervisor", "event=port round=" + round + " result=" + portStatus);
                 prevPortStatus = portStatus;
             }
-            if (port > 0) {
-                host.WriteAttachedPid(target.Key.Pid);
-                host.Trace(runId, "supervisor", "attached=" + target.Key.Pid);
-                host.ReportStatus("connected");
-                Process node = host.StartNodeRenderer(nodeExe, port, runId);
-                if (node == null) {
-                    host.ReportStatus("startup-error");
-                    return new TakeoverResult { Succeeded = false, Outcome = "runtime-start-failed", CountAsFailure = true };
-                }
-                return new TakeoverResult {
-                    Succeeded = true,
-                    Outcome = "attached",
-                    NodeProcess = node,
-                    AttachedInstance = target.Key
-                };
+            if (endpoint != null) {
+                host.Trace(runId, "supervisor", "event=endpoint-ready ms=" + (host.MonoNowMs() - startMs));
+                return StartVerified(target, nodeExe, endpoint, runId);
             }
         }
 

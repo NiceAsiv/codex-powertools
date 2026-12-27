@@ -3,7 +3,14 @@ import {runInNewContext} from 'node:vm'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
+import {startupPollMs} from './dist/runtime.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
+assert.equal(startupPollMs(0,false,1400),180)
+assert.equal(startupPollMs(2000,true,1400),400)
+assert.equal(startupPollMs(5000,false,1400),400)
+assert.equal(startupPollMs(12000,false,1400),1400)
+assert.equal(startupPollMs(20,false,6000),6000)
+assert.equal(startupPollMs(20,false,100),100)
 const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true})
 try {
  const page=await browser.newPage({offline:true,viewport:{width:820,height:795},deviceScaleFactor:1.5})
@@ -510,11 +517,42 @@ try {
    .replaceAll('import.meta.url',JSON.stringify(import.meta.url))
  const refresh=runInNewContext(fragment+'\nrefresh',{
    source:fs.readFileSync('dist/renderer.js','utf8'), fonts:fs.readFileSync('dist/fonts.json','utf8'),
-   smoke:false,failures:0,phase:'test',lastMount:'',trace:message=>trace.push(message),
+   tray:null,smoke:false,failures:0,phase:'test',lastMount:'',trace:message=>trace.push(message),
    host:{root:'.',sync:()=>null},path:{join:()=>''},lastTargets:1,managed:false,detection:{busy:false},
    process:{argv:[]},fs:{writeFileSync:(_,state)=>states.push(state)},URL,deliver:()=>{},locate:()=>null
  })
  const html=fs.readFileSync('Preview.html','utf8').split('<script>')[0]
+ // Simulate the two late React mounts without polling the renderer or waiting
+ // for a real timer. A disposed copy must not insert anything on the next frame.
+ {
+  const late=await browser.newPage({offline:true})
+  await late.setContent(html)
+  await late.evaluate(()=>{
+   globalThis.parts=['aside','main'].map(selector=>document.querySelector(selector))
+   parts.forEach(node=>node.remove())
+   const schedule=window.setInterval
+   window.setInterval=(fn,ms,...args)=>ms===650?0:schedule(fn,ms,...args)
+   globalThis.paint=()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done())))
+  })
+  const mount=()=>late.evaluate('globalThis.pt='+fs.readFileSync('dist/renderer.js','utf8')+'('+fs.readFileSync('dist/fonts.json','utf8')+');void 0')
+  await mount()
+  await late.evaluate(async()=>{
+   document.body.append(parts[0])
+   await Promise.resolve()
+   pt.dispose()
+   await paint()
+  })
+  assert.equal(await late.locator('[data-powertools-entry]').count(),0)
+  await late.evaluate(()=>parts[0].remove())
+  await mount()
+  await late.evaluate(async()=>{document.body.append(parts[0]);await paint()})
+  assert.equal(await late.locator('[data-powertools-entry]').count(),1)
+  await late.evaluate(async()=>{document.body.append(parts[1]);await paint()})
+  assert.equal(await late.locator('[data-powertools-slot]').count(),1)
+  assert.equal(await late.locator('[data-powertools-entry]').count(),1)
+  assert.ok(await late.evaluate(()=>pt.probe().report>0))
+  await late.close()
+ }
  for(let i=0;i<3;i++){
    const view=await browser.newPage({offline:true})
    await view.setContent(html)

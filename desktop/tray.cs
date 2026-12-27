@@ -25,11 +25,111 @@ static class ColdStart {
     }
 }
 
+// Only these fixed choices cross the existing tray/renderer child pipes.
+// Native consent is required for sign-in, automatic restart and force-quit.
+internal sealed class StartupSettings {
+    readonly string root, startup;
+    internal StartupSettings(string root, string startup) { this.root = root; this.startup = startup; }
+    internal bool AtLogin { get; private set; }
+    internal void Refresh() {
+        AtLogin = false;
+        AtLogin = TrayStartup.Enabled(startup, root);
+    }
+    bool Has(string name) { return File.Exists(Path.Combine(root, name)); }
+    void Set(string name, bool value) {
+        string path = Path.Combine(root, name);
+        if (!value) File.Delete(path);
+        else if (!Has(name)) using (new FileStream(path, FileMode.CreateNew, FileAccess.Write)) { }
+    }
+    internal bool Launch { get { return AtLogin && Has("launch-at-login.enabled"); } }
+    internal bool Watch { get { return Has("new-window.enabled"); } }
+    // The pre-split login-conflict flag is not consent for the new advanced option.
+    internal bool LoginForce { get { return Launch && Has("login-force.enabled"); } }
+    internal bool ColdForce { get { return Watch && Has("new-window-force.enabled"); } }
+
+    internal string State(bool paused) {
+        return (AtLogin ? (Launch ? "2" : "1") : "0") + (Watch ? "1" : "0") +
+            (LoginForce ? "1" : "0") + (ColdForce ? "1" : "0") + (paused ? "0" : "1");
+    }
+    internal static bool Parse(string line, out string id, out string action) {
+        id = action = null;
+        if (line == null || line.Length > 32) return false;
+        var m = System.Text.RegularExpressions.Regex.Match(line,
+            @"\APT1 (0|[0-9a-f]{12}) (read|login[012]|watch[01]|loginForce[01]|coldForce[01])\z");
+        if (!m.Success) return false;
+        id = m.Groups[1].Value;
+        action = m.Groups[2].Value;
+        return id != "0" || action == "read";
+    }
+    internal string Apply(string action, Func<string,bool> confirm) {
+        Refresh();
+        switch (action) {
+        case "read": return "ok";
+        case "login0": case "login1": case "login2":
+            if (!confirm(action)) return "cancel";
+            var shortcut = Path.Combine(startup, TrayStartup.Shortcut);
+            if (File.Exists(shortcut) && !TrayStartup.Enabled(startup, root)) return "error";
+            if (action != "login2" || !Launch) Set("login-force.enabled", false);
+            if (action != "login2") Set("launch-at-login.enabled", false);
+            TrayStartup.Set(startup, root, action != "login0");
+            Refresh();
+            if (action == "login2" && AtLogin) Set("launch-at-login.enabled", true);
+            return State(false)[0] == action[5] ? "ok" : "error";
+        case "watch1":
+            if (Watch) return "ok";
+            if (!confirm(action)) return "cancel";
+            Set("new-window-force.enabled", false);
+            Set("new-window.enabled", true);
+            break;
+        case "watch0":
+            Set("new-window-force.enabled", false);
+            Set("new-window.enabled", false);
+            break;
+        case "loginForce1":
+            if (!Launch || !confirm(action)) return "cancel";
+            Refresh();
+            if (!Launch) return "error";
+            Set("login-force.enabled", true);
+            break;
+        case "loginForce0": Set("login-force.enabled", false); break;
+        case "coldForce1":
+            if (!Watch || !confirm(action)) return "cancel";
+            if (!Watch) return "error";
+            Set("new-window-force.enabled", true);
+            break;
+        case "coldForce0": Set("new-window-force.enabled", false); break;
+        default: return "error";
+        }
+        return "ok";
+    }
+}
+
+// The first click of a double-click must never display a flyout over Codex.
+internal sealed class TrayClicks : IDisposable {
+    readonly System.Windows.Forms.Timer delay = new System.Windows.Forms.Timer();
+    readonly Action menu, show;
+    public TrayClicks(Action menu, Action show) {
+        this.menu = menu; this.show = show;
+        delay.Interval = SystemInformation.DoubleClickTime;
+        delay.Tick += delegate { Flush(); };
+    }
+    internal void Click(MouseButtons button, bool twice) {
+        delay.Stop();
+        if (button == MouseButtons.Right) menu();
+        else if (button == MouseButtons.Left) {
+            if (twice) show(); else delay.Start();
+        }
+    }
+    internal void Flush() { if (delay.Enabled) { delay.Stop(); menu(); } }
+    public void Dispose() { delay.Dispose(); }
+}
+
 sealed class PowerTools : ApplicationContext {
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly NotifyIcon icon = new NotifyIcon();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
     readonly FirstWindowSignal firstWindow;
+    readonly DesktopStartup desktopStartup = new DesktopStartup();
     long firstShowMs;
     readonly DateTime started = DateTime.UtcNow;
     readonly object stateLock = new object();
@@ -44,12 +144,18 @@ sealed class PowerTools : ApplicationContext {
     Process nodeProcess;
     InstanceKey attachedInstance;
     bool executorBusy;
+    bool checkOldPid = true;
     bool loginPending;
+    bool runtimeInBackground;
+    readonly StartupSettings startup;
+    readonly TrayClicks clicks;
+    readonly SynchronizationContext ui = new WindowsFormsSynchronizationContext();
     bool hasAnyClient;
     bool hasPlainClient;
-    bool canTakeoverNow;
     bool canSkipCurrent;
     InstanceKey currentPlainKey;
+    InstanceKey readyLogged;
+    IHeldProcess reopenProcess;
     string runId = Guid.NewGuid().ToString("N").Substring(0, 12);
     string lastDecisionKey = "";
     string lastError;
@@ -59,9 +165,9 @@ sealed class PowerTools : ApplicationContext {
     volatile bool paused;
 
     string FileIn(string file) { return Path.Combine(root, file); }
-    bool LoginEnabled { get { return File.Exists(FileIn("launch-at-login.enabled")); } }
-    bool ResolveLogin { get { return File.Exists(FileIn("login-conflict.enabled")); } }
-    bool WatchNew { get { return File.Exists(FileIn("new-window.enabled")); } }
+    bool LoginEnabled { get { return startup.Launch; } }
+    bool ResolveLogin { get { return startup.LoginForce; } }
+    bool WatchNew { get { return startup.Watch; } }
     bool NodeAlive { get { return nodeProcess != null && !nodeProcess.HasExited; } }
     bool Busy { get { lock (stateLock) { return executorBusy; } } }
 
@@ -88,9 +194,8 @@ sealed class PowerTools : ApplicationContext {
 
     void SyncPanel() {
         if (menu != null) {
-            bool attached = state == "PowerTools 已加载" || state == "输入框已连接";
-            menu.Refresh(state, reopen, hasAnyClient || Busy, attached, Busy, !paused,
-                LoginEnabled, ResolveLogin, WatchNew, canTakeoverNow, canSkipCurrent);
+            bool attached = state == "PowerTools 已加载" || state == "输入框已连接" || state == "已连接后台实例";
+            menu.Refresh(state, reopen, hasAnyClient, attached && NodeAlive, Busy, !paused, canSkipCurrent);
         }
     }
 
@@ -100,7 +205,6 @@ sealed class PowerTools : ApplicationContext {
             if (menu != null && menu.English != english) {menu.Close();menu=null;}
             if (menu == null) menu = new PanelUI.Flyout(Command,null,english);
             icon.Text = "Codex PowerTools · " + PanelUI.TrayLanguage.Status(state,english);
-            menu.ResetPage();
             SyncPanel();
             menu.Pop();
         } catch (Exception) {
@@ -113,36 +217,21 @@ sealed class PowerTools : ApplicationContext {
         try {
             switch (action) {
             case "exit": ExitThread(); return;
-            case "watchNew":
-                if (paused) break;
-                string watchFile = FileIn("new-window.enabled");
-                if (WatchNew) File.Delete(watchFile); else File.WriteAllText(watchFile, "1");
-                lock (stateLock) { supState.WatchAfterUtc = DateTime.UtcNow; }
-                break;
-            case "login":
-                string flag = FileIn("launch-at-login.enabled");
-                if (LoginEnabled) {
-                    File.Delete(flag);
-                    File.Delete(FileIn("login-conflict.enabled"));
-                } else File.WriteAllText(flag, "1");
-                break;
-            case "conflict":
-                if (!LoginEnabled || paused) break;
-                string conflict = FileIn("login-conflict.enabled");
-                if (ResolveLogin) File.Delete(conflict); else File.WriteAllText(conflict, "1");
-                break;
-            case "folder": Process.Start("explorer.exe", "\"" + root.TrimEnd('\\') + "\""); return;
+            case "settings":
+                if (ShowCodex() && !SendSettings("0", "open")) Status("操作未完成，请重试");
+                return;
             case "auto":
                 lock (stateLock) { supState.WatchAfterUtc = DateTime.UtcNow; }
                 paused = !paused;
                 if (paused) {
+                    loginPending = false;
                     File.WriteAllText(FileIn("paused"), "1");
                     if (reopen) CancelWait();
                 } else File.Delete(FileIn("paused"));
-                if (!Busy) Status(paused ? "已暂停" : hasAnyClient ? "当前窗口未加载" : "等待新窗口");
+                SendSettings("0", "ok");
+                if (!Busy && !NodeAlive) Status(paused ? "已暂停" : hasAnyClient ? "当前窗口未加载" : "等待新窗口");
                 break;
             case "cancel": CancelWait(); break;
-            case "show": ShowCodex(); break;
             case "arm":
                 if (!paused && hasAnyClient) {
                     reopen = true;
@@ -158,42 +247,115 @@ sealed class PowerTools : ApplicationContext {
                     Status("已跳过本次实例");
                 }
                 break;
-            case "takeoverNow":
-                TriggerManualTakeover();
-                break;
             case "open":
-                if (!hasAnyClient && !Busy) DispatchOpen("manual-open");
+                if (!paused && !hasAnyClient && !Busy) DispatchOpen("manual-open");
                 break;
             }
             SyncPanel();
         } catch (Exception) { Status("操作未完成，请重试"); }
     }
 
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
-    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int mode);
-
-    void ShowCodex() {
+    bool ShowCodex(bool openIfAbsent = false) {
+        if (menu != null) menu.Hide();
         StoreAppInfo app = GetAppInfo(false);
         List<ClientInstance> instances;
-        if (!Win32Native.TryEnumerateCodexInstances(app, host.CurrentSessionId(), out instances)) return;
-        for (int i = 0; i < instances.Count; i++) {
-            IntPtr h = instances[i].MainWindow;
-            if (h == IntPtr.Zero) continue;
-            if (IsIconic(h)) ShowWindowAsync(h, 9);
-            SetForegroundWindow(h);
-            return;
+        if (app == null || !host.TryEnumerateInstances(app, out instances) || instances == null) return false;
+        // Only a deliberate double-click may also start a missing client.
+        // A failed restore or uncertain probe must never launch another one.
+        if (openIfAbsent && instances.Count == 0 && !paused && !reopen && !Busy) {
+            DispatchOpen("tray-double-click");
+            return true;
         }
+        foreach (var item in instances) {
+            if (attachedInstance != null && !item.Key.Equals(attachedInstance)) continue;
+            if (instances.Count > 1 && attachedInstance == null) return false;
+            if (item.Kind == ClientKind.Other) continue;
+            // Only restore a known main window. Do not activate a new process.
+            return LoginCheck.RestoreMainWindow(item.Key.Pid, item.MainWindow);
+        }
+        return false;
+    }
+
+    void Adopt(TakeoverResult res) {
+        if (nodeProcess != null) { try { nodeProcess.Dispose(); } catch (Exception) { } }
+        nodeProcess = res.NodeProcess;
+        runtimeInBackground = false;
+        attachedInstance = res.AttachedInstance;
+        nodeProcess.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
+            string id, action;
+            if (!StartupSettings.Parse(e.Data, out id, out action)) return;
+            ui.Post(delegate { OnSetting((Process)sender, id, action); }, null);
+        };
+        nodeProcess.BeginOutputReadLine();
+    }
+
+    void SyncVisibility(bool background) {
+        lock (stateLock) {
+            if (runtimeInBackground == background || !NodeAlive) return;
+            try {
+                nodeProcess.StandardInput.WriteLine(background ? "PT1 background" : "PT1 foreground");
+                nodeProcess.StandardInput.Flush();
+                runtimeInBackground = background;
+                Trace("event=visibility state=" + (background ? "background" : "foreground"));
+            } catch (System.IO.IOException) { } catch (InvalidOperationException) { }
+        }
+    }
+
+    bool SendSettings(string id, string result) {
+        lock (stateLock) {
+            try {
+                if (!NodeAlive) return false;
+                nodeProcess.StandardInput.WriteLine("PT1 " + id + " " + result + " " + startup.State(paused));
+                nodeProcess.StandardInput.Flush();
+                return true;
+            } catch (Exception) { return false; }
+        }
+    }
+
+    bool confirming;
+    void OnSetting(Process child, string id, string action) {
+        if (child != nodeProcess || !NodeAlive || confirming) return;
+        confirming = true;
+        string result = "error";
+        try {
+            result = startup.Apply(action, delegate(string choice) {
+                bool accepted = PanelUI.Flyout.Confirm(choice);
+                return accepted && child == nodeProcess && NodeAlive && File.Exists(FileIn("launcher.enabled"));
+            });
+            if (!LoginEnabled) loginPending = false;
+            if (result == "ok" && (action == "watch0" || action == "watch1")) {
+                lock (stateLock) { supState.WatchAfterUtc = DateTime.UtcNow; }
+            }
+        } catch (Exception ex) {
+            Trace("event=settings-error type=" + ex.GetType().Name);
+            try { startup.Refresh(); } catch (Exception) { }
+        } finally { confirming = false; }
+        if (child == nodeProcess) SendSettings(id, result);
+    }
+
+    // Reuse the tray's cancellable "reopen once" action after an in-place
+    // update. Bind it to a verified, non-terminating handle, not a PID alone.
+    internal static IHeldProcess BindReopen(string[] args, ISupervisorHost host, StoreAppInfo app) {
+        List<ClientInstance> live;
+        if (args.Length != 3 || args[0] != "--reopen-once" || app == null || host.IsPaused() ||
+            !host.IsEnabled() || !host.TryEnumerateInstances(app, out live) || live == null ||
+            live.Count != 1 || live[0].Kind != ClientKind.Plain) return null;
+        InstanceKey key = live[0].Key;
+        if (key.Pid.ToString(CultureInfo.InvariantCulture) != args[1] ||
+            key.BirthFileTime.ToString(CultureInfo.InvariantCulture) != args[2]) return null;
+        return host.OpenVerifiedProcess(key, app, false);
     }
 
     PowerTools(string[] args) {
         name = File.ReadAllText(FileIn("app.name")).Trim();
         if (name != "ChatGPT" && name != "Codex") throw new InvalidDataException();
         paused = File.Exists(FileIn("paused"));
+        startup = new StartupSettings(root, Environment.GetFolderPath(Environment.SpecialFolder.Startup));
+        try { startup.Refresh(); } catch (Exception) { }
         host = new NativeSupervisorHost(root, TraceWith,
             delegate { return paused; },
             delegate { return WatchNew; },
-            delegate { return LoginEnabled && ResolveLogin; });
+            delegate { return ResolveLogin; });
         executor = new TakeoverExecutor(host);
         firstWindow = new FirstWindowSignal(delegate {
             firstShowMs = host.MonoNowMs();
@@ -205,11 +367,14 @@ sealed class PowerTools : ApplicationContext {
         supState.StartedMonoMs = host.MonoNowMs();
 
         Trace("event=start version=__PT_VERSION__ mode=supervisor paused=" + paused + " watch=" + WatchNew + " login=" + LoginEnabled + " loginConflict=" + ResolveLogin);
+        Trace("event=cold-policy method=" + (startup.ColdForce ? "guarded-close" : "foreground-quit"));
         image = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         icon.Icon = image;
-        icon.MouseUp += delegate(object sender, MouseEventArgs e) {
-            if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) ShowPanel();
-        };
+        clicks = new TrayClicks(ShowPanel, delegate {
+            try { ShowCodex(true); } catch (Exception) { Status("操作未完成，请重试"); }
+        });
+        icon.MouseClick += delegate(object sender, MouseEventArgs e) { clicks.Click(e.Button, false); };
+        icon.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { clicks.Click(e.Button, true); };
         Status("等待新窗口");
         icon.Visible = true;
 
@@ -218,8 +383,15 @@ sealed class PowerTools : ApplicationContext {
         if (args.Length==1 && args[0]=="--login" && !paused && LoginEnabled) {
             loginPending = true;
         }
+        if (args.Length == 3 && args[0] == "--reopen-once") {
+            reopenProcess = BindReopen(args, host, GetAppInfo(false));
+            reopen = supState.ReopenClientSeen = reopenProcess != null;
+            Trace(reopen ? "event=reopen-once state=armed" : "event=reopen-once state=skipped");
+        }
 
-        timer.Interval = 500;
+        // Probe on the first message loop turn at sign-in. Do not add a delay
+        // that just lets a second startup entry open a competing window.
+        timer.Interval = loginPending ? 1 : 500;
         timer.Tick += delegate {
             if (timer.Interval == 1) timer.Interval = 500;
             try { Tick(); }
@@ -233,9 +405,14 @@ sealed class PowerTools : ApplicationContext {
         timer.Start();
     }
 
-    void CancelWait() {
+    void ClearReopen() {
         reopen = false;
         lock (stateLock) { supState.ReopenClientSeen = false; }
+        if (reopenProcess != null) { reopenProcess.Dispose(); reopenProcess = null; }
+    }
+
+    void CancelWait() {
+        ClearReopen();
         Status(paused ? "已暂停" : Busy ? "正在连接" : "已保留原版窗口");
     }
 
@@ -258,30 +435,9 @@ sealed class PowerTools : ApplicationContext {
         } catch (IOException) { return ""; }
     }
 
-    void UpdateTimerCadence(bool fast) {
-        int want = fast ? 500 : 1800;
+    void UpdateTimerCadence(bool fast, int transitionMs = 500) {
+        int want = fast ? transitionMs : 1800;
         if (timer.Interval != want) timer.Interval = want;
-    }
-
-    void TriggerManualTakeover() {
-        if (Busy) return;
-        StoreAppInfo app = GetAppInfo(true);
-        List<ClientInstance> instances;
-        if (!host.TryEnumerateInstances(app, out instances) || instances.Count != 1 || instances[0].Kind != ClientKind.Plain) {
-            Status("当前窗口状态已变化");
-            return;
-        }
-        ClientInstance target = instances[0];
-        lock (stateLock) {
-            if (TakeoverPolicy.RestartsInWindow(supState.RestartHistoryMonoMs, host.MonoNowMs()) >= TakeoverPolicy.MaxRestartsPerWindow) {
-                Status("自动重启已达上限");
-                return;
-            }
-            if (supState.PausedInstance != null && supState.PausedInstance.Equals(target.Key)) {
-                supState.PausedInstance = null;
-            }
-        }
-        DispatchTakeover(target, false, true, "manual-takeover");
     }
 
     void RunSerialized(string rid, Action work) {
@@ -322,25 +478,17 @@ sealed class PowerTools : ApplicationContext {
         string rid = Guid.NewGuid().ToString("N").Substring(0, 12);
         TraceWith(rid, "tray", "event=dispatch action=attach reason=" + reason + " pid=" + target.Key.Pid);
         RunSerialized(rid, delegate {
-            StoreAppInfo app = GetAppInfo(true);
-            string portStatus;
-            int port = host.FindVerifiedCdpPort(app, target.Key.Pid, out portStatus);
-            if (port <= 0) {
-                TraceWith(rid, "supervisor", "event=attach-skip portStatus=" + portStatus);
-                return;
-            }
-            TakeoverResult res = executor.AttachExisting(target, port, rid);
+            TakeoverResult res = executor.AttachExisting(target, rid);
             if (res.Succeeded && res.NodeProcess != null) {
                 lock (stateLock) {
-                    if (nodeProcess != null) { try { nodeProcess.Dispose(); } catch (Exception) { } }
-                    nodeProcess = res.NodeProcess;
-                    attachedInstance = res.AttachedInstance;
+                    Adopt(res);
                 }
             }
         });
     }
 
     void DispatchOpen(string reason) {
+        loginPending = false;
         string rid = Guid.NewGuid().ToString("N").Substring(0, 12);
         TraceWith(rid, "tray", "event=dispatch action=open reason=" + reason);
         lock (stateLock) {
@@ -351,10 +499,12 @@ sealed class PowerTools : ApplicationContext {
             lock (stateLock) {
                 long now = host.MonoNowMs();
                 supState.PostLaunchGraceUntilMonoMs = now + TakeoverPolicy.PostLaunchGraceMs;
+                if (reason == "login-launch" && !res.Succeeded) {
+                    TakeoverPolicy.PreserveSignInClients(supState, host.UtcNow());
+                    TraceWith(rid, "tray", "event=sign-in result=" + res.Outcome + " retry=False");
+                }
                 if (res.Succeeded && res.NodeProcess != null) {
-                    if (nodeProcess != null) { try { nodeProcess.Dispose(); } catch (Exception) { } }
-                    nodeProcess = res.NodeProcess;
-                    attachedInstance = res.AttachedInstance;
+                    Adopt(res);
                 } else if (res.CountAsFailure) {
                     supState.ConsecutiveFailures++;
                     supState.LastFailureMonoMs = now;
@@ -391,16 +541,13 @@ sealed class PowerTools : ApplicationContext {
             lock (stateLock) {
                 long now = host.MonoNowMs();
                 if (res.Succeeded && res.NodeProcess != null) {
-                    if (nodeProcess != null) { try { nodeProcess.Dispose(); } catch (Exception) { } }
-                    nodeProcess = res.NodeProcess;
-                    attachedInstance = res.AttachedInstance;
+                    Adopt(res);
                     supState.RestartUnconfirmed = true;
                     supState.LastAttemptMonoMs = now;
                     supState.PostLaunchGraceUntilMonoMs = now + TakeoverPolicy.PostLaunchGraceMs;
-                } else if (res.CountAsFailure) {
-                    supState.ConsecutiveFailures++;
-                    supState.LastFailureMonoMs = now;
-                    supState.RestartUnconfirmed = false;
+                } else {
+                    TakeoverPolicy.RecordUnfinished(supState, target.Key, res, now);
+                    supState.LastFocus = null;
                 }
             }
             TraceWith(rid, "tray", "event=takeover-done ok=" + res.Succeeded + " outcome=" + res.Outcome);
@@ -421,6 +568,7 @@ sealed class PowerTools : ApplicationContext {
                 int code = -1;
                 try { code = nodeProcess.ExitCode; } catch (Exception) { }
                 Trace("event=runtime-exit code=" + code);
+                if (attachedInstance != null) host.ClearStalePid(attachedInstance.Pid, null);
                 try { nodeProcess.Dispose(); } catch (Exception) { }
                 nodeProcess = null;
                 attachedInstance = null;
@@ -451,10 +599,24 @@ sealed class PowerTools : ApplicationContext {
         List<ClientInstance> instances;
         bool probeOk = host.TryEnumerateInstances(app, out instances);
         if (!probeOk || instances == null) instances = new List<ClientInstance>();
+        if (checkOldPid && probeOk && !nodeAlive) {
+            host.ClearStalePid(0, instances);
+            checkOldPid = false;
+        }
 
         hasAnyClient = instances.Count > 0;
         hasPlainClient = instances.Count == 1 && instances[0].Kind == ClientKind.Plain;
         currentPlainKey = hasPlainClient ? instances[0].Key : null;
+        if (reopenProcess != null && probeOk) {
+            if (hasAnyClient && (!hasPlainClient || currentPlainKey.Pid != reopenProcess.Pid ||
+                currentPlainKey.BirthFileTime != reopenProcess.BirthFileTime)) {
+                Trace("event=reopen-once state=cancelled reason=client-changed");
+                CancelWait();
+            } else if (!hasAnyClient && !reopenProcess.WaitForExit(0)) {
+                // A missing enumeration result alone never proves exit.
+                return;
+            }
+        }
 
         bool nodeMounted = nodeAlive && (lstatus == "sidebar-ready" || lstatus == "composer-ready");
         int fastPortHint = 0;
@@ -465,16 +627,34 @@ sealed class PowerTools : ApplicationContext {
 
         string sessionState = "quiet";
         bool isAtLogin = false;
-        bool eligibleCold = hasPlainClient && WatchNew && currentPlainKey.BornUtc > supState.WatchAfterUtc
+        bool eligibleCold = hasPlainClient && !loginPending && WatchNew && currentPlainKey.BornUtc > supState.WatchAfterUtc
             && !currentPlainKey.Equals(supState.PausedInstance);
-        if (probeOk && hasPlainClient && !paused && !reopen && (eligibleCold || (loginPending && LoginEnabled && ResolveLogin))) {
-            sessionState = host.InspectSessionActivity();
-            if (loginPending) {
-                try { isAtLogin = host.IsAtLogin(instances[0].Key.BornUtc.Ticks); } catch (Exception) { isAtLogin = false; }
+        bool requireQuit = !startup.ColdForce;
+        bool canQuit = eligibleCold && requireQuit && TakeoverPolicy.CanRequestQuit(instances[0], host.UtcNow());
+        bool desktopReady = false;
+        if (probeOk && hasPlainClient && !paused && !reopen) {
+            if (loginPending && LoginEnabled && ResolveLogin) {
+                try { isAtLogin = host.IsAtLogin(currentPlainKey.BornUtc.Ticks); } catch (Exception) { isAtLogin = false; }
             }
+            if (canQuit && instances[0].HasVisibleWindow && string.IsNullOrEmpty(instances[0].WindowBlock)) {
+                DateTime checkedAt = host.UtcNow();
+                desktopReady = desktopStartup.Ready(currentPlainKey, checkedAt);
+                if (desktopReady) {
+                    if (!currentPlainKey.Equals(readyLogged)) {
+                        readyLogged = currentPlainKey;
+                        Trace("event=desktop-ready milestone=" + desktopStartup.Marker +
+                            " ageMs=" + (long)(checkedAt - currentPlainKey.BornUtc).TotalMilliseconds);
+                    }
+                    instances[0].QuitTarget = ForegroundQuit.Capture(currentPlainKey.Pid, instances[0].MainWindow);
+                }
+            }
+            if ((eligibleCold && (!requireQuit || instances[0].QuitTarget != null)) || (isAtLogin && ResolveLogin))
+                sessionState = host.InspectSessionActivity();
         }
 
         var snap = new ProbeSnapshot {
+            RequireQuit = requireQuit,
+            DesktopReady = desktopReady,
             ProbeOk = probeOk,
             Enabled = true,
             Paused = paused,
@@ -507,7 +687,10 @@ sealed class PowerTools : ApplicationContext {
         bool watchShow = decision.Reason == "window-pending" && snap.WatchNew && hasPlainClient
             && sessionState == "quiet" && snap.UtcNow >= currentPlainKey.BornUtc
             && (snap.UtcNow - currentPlainKey.BornUtc).TotalSeconds < 10;
-        firstWindow.Watch(watchShow ? currentPlainKey : null);
+        bool resident = TakeoverPolicy.IsResident(snap);
+        // Reuse the PID-scoped show hint to wake the same renderer on restore.
+        firstWindow.Watch(resident ? currentAttached : watchShow ? currentPlainKey : null);
+        SyncVisibility(resident);
         if (shownAt != 0) Trace("event=first-show checkMs=" + (host.MonoNowMs() - shownAt) + " reason=" + decision.Reason);
 
         string dkey = decision.Category + ":" + decision.Reason;
@@ -517,18 +700,19 @@ sealed class PowerTools : ApplicationContext {
                 " clients=" + instances.Count + " session=" + sessionState);
         }
 
-        canTakeoverNow = hasPlainClient && !paused && decision.Category != "degraded";
         canSkipCurrent = hasPlainClient && !paused && !isPausedInstance && WatchNew;
 
-        // Clear one-shot loginPending once we see a non-plain client or initiate login action.
-        if (loginPending && instances.Count > 0 && !hasPlainClient) {
+        // Keep the sign-in conflict window only when explicitly requested.
+        if (loginPending && instances.Count > 0 && (!hasPlainClient || isPausedInstance || (!ResolveLogin && !WatchNew))) {
             loginPending = false;
         }
 
         // Update tray status cleanly from current state.
         if (reopen && hasAnyClient) {
             Status("等待你按 Ctrl+Q 退出 Codex");
-        } else if (nodeAlive) {
+        } else if (resident) {
+            Status("已连接后台实例");
+        } else if (nodeAlive && (!probeOk || (instances.Count == 1 && instances[0].Key.Equals(currentAttached)))) {
             if (lstatus == "sidebar-ready") Status("PowerTools 已加载");
             else if (lstatus == "composer-ready") Status("输入框已连接");
             else Status("等待 Codex 侧栏");
@@ -539,6 +723,13 @@ sealed class PowerTools : ApplicationContext {
             else if (decision.Reason == "session-busy") Status("等待 Codex 会话空闲");
             else if (decision.Reason == "backoff") Status("等待退避重试");
             else if (decision.Reason == "paused-for-instance") Status("已跳过本次实例");
+            else if (decision.Reason == "quit-focus") Status("等待 Codex 处于前台");
+            else if (decision.Reason == "waiting-desktop-ui") Status("等待 Codex 界面就绪");
+            else if (decision.Reason == "quit-settle") Status("正在检查新窗口");
+            else if (decision.Reason == "quit-unconfirmed" || decision.Reason == "quit-manual" ||
+                     decision.Reason == "instance-retry-limit") Status("等待手动重开");
+            else if (lstatus == "resident-kept" && hasPlainClient && !instances[0].HasVisibleWindow) Status("已保留后台进程");
+            else if (hasPlainClient && lstatus=="session-busy" && decision.Reason=="watch-disabled") Status("等待 Codex 会话空闲");
             else if (decision.Reason == "restart-budget-exhausted") Status("自动重启已达上限");
             else if (decision.Reason == "waiting-cdp-port") Status("等待本机调试端口");
             else if (decision.Reason == "confirming-plain" || decision.Reason == "window-pending" || decision.Reason == "post-launch-grace" || decision.Reason == "wake-grace") {
@@ -550,12 +741,20 @@ sealed class PowerTools : ApplicationContext {
             }
         }
 
-        // Adaptive polling cadence: fast (500ms) during active transitions, calm (1800ms) when stably idle/attached.
+        // Preserve the idle cadence. During first paint, check for foreground
+        // readiness promptly and schedule the next full check at the end of
+        // the stability interval. Any new input restarts that interval.
         bool needFast = decision.Action != TakeoverActionKind.None
-            || (hasPlainClient && !isPausedInstance && WatchNew && decision.Reason != "instance-retry-limit" && decision.Reason != "existing-instance")
+            || (eligibleCold && !isPausedInstance && (!requireQuit || canQuit) &&
+                decision.Reason != "instance-retry-limit" && decision.Reason != "quit-unconfirmed")
             || (instances.Count == 1 && instances[0].Kind == ClientKind.Enhanced && !nodeMounted)
             || reopen;
-        UpdateTimerCadence(needFast);
+        int transitionMs = 500;
+        if (canQuit && !paused && !reopen && (snap.UtcNow - currentPlainKey.BornUtc).TotalSeconds < 10) {
+            long stable = supState.LastFocus == null ? 0 : snap.MonoNowMs - supState.FocusSinceMs;
+            transitionMs = TakeoverPolicy.ForegroundProbeMs(decision.Reason, stable);
+        }
+        UpdateTimerCadence(needFast, transitionMs);
 
         if (decision.Action == TakeoverActionKind.Attach) {
             DispatchAttach(decision.Target, decision.Reason);
@@ -564,10 +763,9 @@ sealed class PowerTools : ApplicationContext {
             DispatchTakeover(decision.Target, decision.IsLoginConflict, false, decision.Reason);
         } else if (decision.Action == TakeoverActionKind.OpenStore) {
             if (decision.Reason == "reopen-after-exit") {
-                reopen = false;
-                lock (stateLock) { supState.ReopenClientSeen = false; }
+                ClearReopen();
+                Trace("event=reopen-once state=consumed");
             }
-            if (decision.Reason == "login-launch") loginPending = false;
             DispatchOpen(decision.Reason);
         }
     }
@@ -580,15 +778,9 @@ sealed class PowerTools : ApplicationContext {
                 string path = Path.Combine(app.Profiles[p], suffixes[s]);
                 if (!File.Exists(path)) continue;
                 try {
-                    using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                    using (var sr = new StreamReader(fs)) {
-                        string line = sr.ReadLine();
-                        int port;
-                        if (line != null && int.TryParse(line.Trim(), out port) &&
-                            Win32Native.IsLoopbackPortOwnedByPid(port, ownerPid)) {
-                            return true;
-                        }
-                    }
+                    int port; string browserPath;
+                    if (Win32Native.ReadPortRecord(path, out port, out browserPath) &&
+                        Win32Native.IsLoopbackPortOwnedByPid(port, ownerPid)) return true;
                 } catch (Exception) { }
             }
         }
@@ -597,6 +789,8 @@ sealed class PowerTools : ApplicationContext {
 
     protected override void ExitThreadCore() {
         Trace("event=tray-exit");
+        ClearReopen();
+        clicks.Dispose();
         firstWindow.Dispose();
         timer.Stop();
         timer.Dispose();
@@ -606,6 +800,8 @@ sealed class PowerTools : ApplicationContext {
         image.Dispose();
         lock (stateLock) {
             if (nodeProcess != null) {
+                if (attachedInstance != null) host.ClearStalePid(attachedInstance.Pid, null);
+                try { nodeProcess.StandardInput.Close(); } catch (Exception) { }
                 try { nodeProcess.Dispose(); } catch (Exception) { }
                 nodeProcess = null;
             }
@@ -640,17 +836,15 @@ sealed class PowerTools : ApplicationContext {
                 foreach (bool dark in new bool[] { false, true }) {
                     var commands = new List<string>();
                     var preview = new PanelUI.Flyout(delegate(string action) { commands.Add(action); }, dark,false);
-                    preview.Refresh(dark ? "PowerTools 已加载" : "等待 Codex 退出", !dark, true, dark, dark, true, dark, dark, dark);
+                    preview.Refresh("PowerTools 已加载",false,true,true,false,true);
                     preview.Snapshot(Path.Combine(Environment.CurrentDirectory, dark ? "tray-dark.png" : "tray-light.png"));
                     preview.CheckMenu();
-                    preview.CheckStartupOptions(Path.Combine(Environment.CurrentDirectory,dark?"startup-dark.png":"startup-light.png"));
-                    var english = new PanelUI.Flyout(delegate(string action) {},dark,true);
-                    english.Refresh("PowerTools 已加载",false,true,true,false,true,true,true,true);
+                    var english = new PanelUI.Flyout(delegate(string action) { commands.Add(action); },dark,true);
+                    english.Refresh("PowerTools 已加载",false,true,true,false,true);
                     english.Snapshot(Path.Combine(Environment.CurrentDirectory,dark?"tray-en-dark.png":"tray-en-light.png"));
                     english.CheckMenu();
-                    english.CheckStartupOptions(Path.Combine(Environment.CurrentDirectory,dark?"startup-en-dark.png":"startup-en-light.png"));
                     english.Close();
-                    if (string.Join(",", commands) != (dark ? "auto,watchNew,login,conflict,show" : "auto,watchNew,login,cancel"))
+                    if (string.Join(",", commands) != "auto,settings,arm,cancel,open,auto,settings,arm,cancel,open")
                         throw new InvalidOperationException("Unexpected tray commands: " + string.Join(",", commands));
                     preview.Close();
                 }
@@ -676,10 +870,100 @@ static class SupervisorSelfTest {
     }
 
     public static void RunAll() {
+        TestStartup();
         TestCommandLineClassifier();
+        TestEndpointChecks();
         TestPolicyDecisionMatrix();
+        TestSignInAndResidence();
+        TestDelayedDesktop();
+        TestBoundReopen();
+        TestQuit();
         TestSemanticSessionActivity();
         TestExecutorFlows();
+    }
+
+    static void TestStartup() {
+        int shows=0, menus=0;
+        using (var clicks = new TrayClicks(delegate { menus++; },delegate { shows++; })) {
+            clicks.Click(MouseButtons.Left,false);
+            clicks.Click(MouseButtons.Left,true);
+            clicks.Flush();
+            Assert(shows==1 && menus==0,"double-click shows only the window");
+            clicks.Click(MouseButtons.Left,false);
+            clicks.Flush();
+            clicks.Click(MouseButtons.Right,false);
+            Assert(shows==1 && menus==2,"single click and right click");
+        }
+        string id, action;
+        foreach(var line in new[] {"PT1 0 login2","PT1 bad watch1","PT1 abcd12345678 watch2",
+            "PT1 abcd12345678 login2 more","PT1 abcd12345678 exit","PT1 abcd12345678 coldForce1\n",""})
+            Assert(!StartupSettings.Parse(line,out id,out action),"reject invalid tray message");
+        Assert(StartupSettings.Parse("PT1 123456abcdef watch0",out id,out action)
+            && action=="watch0" && id=="123456abcdef","setting request");
+
+        string dir = Path.Combine(Path.GetTempPath(),"pt-startup-"+Guid.NewGuid().ToString("N"));
+        string shortcuts = Path.Combine(dir,"shortcuts");
+        Directory.CreateDirectory(dir);
+        try {
+            var prefs = new StartupSettings(dir,shortcuts);
+            Func<string,bool> yes = delegate { return true; };
+            Func<string,bool> no = delegate { return false; };
+            File.WriteAllText(Path.Combine(dir,"login-conflict.enabled"),"1");
+            File.WriteAllText(Path.Combine(dir,"launch-at-login.enabled"),"1");
+            Assert(prefs.Apply("read",yes)=="ok" && prefs.State(false)=="00001","orphan flags");
+            Assert(prefs.Apply("login2",no)=="cancel" && !Directory.Exists(shortcuts),"native consent");
+            Assert(prefs.Apply("coldForce1",yes)=="cancel" && prefs.Apply("loginForce1",yes)=="cancel","parents required");
+            Assert(prefs.Apply("login1",yes)=="ok" && prefs.State(false)=="10001","helper only");
+            Assert(prefs.Apply("login2",yes)=="ok" && prefs.State(false)=="20001","legacy force off");
+            Assert(prefs.Apply("watch1",no)=="cancel" && !prefs.Watch,"watch consent");
+            Assert(prefs.Apply("watch1",yes)=="ok" && prefs.State(false)=="21001","both force options off");
+            Assert(prefs.Apply("coldForce1",no)=="cancel" && prefs.Apply("loginForce1",no)=="cancel" &&
+                prefs.State(false)=="21001","denied force");
+            prefs.Apply("loginForce1",yes);
+            Assert(prefs.State(false)=="21101","independent conflict option");
+            prefs.Apply("coldForce1",yes);
+            Assert(prefs.State(true)=="21110","pause keeps preferences");
+            prefs.Apply("login1",yes);
+            Assert(prefs.State(false)=="11011","helper only revokes login force");
+            prefs.Apply("watch0",yes);
+            Assert(prefs.State(false)=="10001" && !File.Exists(Path.Combine(dir,"new-window-force.enabled")),
+                "watch off revokes force");
+            prefs.Apply("watch1",yes);
+            prefs.Apply("login2",yes);
+            Assert(prefs.State(false)=="21001","re-enabling does not restore force");
+            prefs.Apply("login0",yes);
+            Assert(!prefs.AtLogin && !File.Exists(Path.Combine(shortcuts,TrayStartup.Shortcut)),"sign-in off");
+        } finally { Directory.Delete(dir,true); }
+    }
+
+    static void TestEndpointChecks() {
+        // Synthetic MIB_TCPROW_OWNER_PID / MIB_TCP6ROW_OWNER_PID. No live client.
+        byte[] v4 = new byte[28], v6 = new byte[60];
+        v4[0] = 1; v4[4] = 2; v4[8] = 127; v4[11] = 1;
+        v4[12] = 0x12; v4[13] = 0x34; v4[24] = 42;
+        Assert(Win32Native.AcceptListeners(v4, false, 0x1234,42), "IPv4 loopback");
+        Assert(!Win32Native.AcceptListeners(v4, false, 0x1234,43), "wrong PID");
+        Assert(!Win32Native.AcceptListeners(v4, false, 0x1235,42), "wrong port");
+        v4[8] = 0; v4[11] = 0;
+        Assert(!Win32Native.AcceptListeners(v4, false, 0x1234,42), "wildcard IPv4");
+        v4[8] = 10; v4[11] = 1;
+        Assert(!Win32Native.AcceptListeners(v4, false, 0x1234,42), "external IPv4");
+        v6[0] = 1; v6[24] = 0x12; v6[25] = 0x34; v6[52] = 2; v6[56] = 42;
+        Assert(!Win32Native.AcceptListeners(v6, true, 0x1234,42), "wildcard IPv6");
+        v6[19] = 1;
+        Assert(Win32Native.AcceptListeners(v6, true, 0x1234,42), "IPv6 loopback");
+        Assert(!Win32Native.AcceptListeners(v6, true, 0x1234,12), "competing IPv6");
+        Assert(!Win32Native.AcceptListeners(null, true, 0x1234,42), "unknown IPv6 table");
+        v6[0] = 2;
+        Assert(!Win32Native.AcceptListeners(v6, true, 0x1234,42), "truncated table");
+        string path = "/devtools/browser/aaaaaaaa-1111-2222-3333-444444444444";
+        string url = "\"ws://127.0.0.1:40000" + path + "\"";
+        string json = "{\"webSocketDebuggerUrl\":" + url + "}";
+        Assert(Win32Native.MatchesEndpoint(json,40000,path), "endpoint identity");
+        Assert(!Win32Native.MatchesEndpoint(json,40001,path), "endpoint port");
+        Assert(!Win32Native.MatchesEndpoint(json.Replace("webSocketDebuggerUrl","other"),40000,path), "unrelated JSON field");
+        Assert(!Win32Native.MatchesEndpoint(json.Replace("127.0.0.1","localhost"),40000,path), "host alias");
+        Assert(!Win32Native.MatchesEndpoint(json + new string(' ',16384),40000,path), "response limit");
     }
 
     static void TestCommandLineClassifier() {
@@ -733,6 +1017,17 @@ static class SupervisorSelfTest {
     static void TestPolicyDecisionMatrix() {
         var t0 = new DateTime(2026, 12, 21, 14, 0, 0, DateTimeKind.Utc);
         var st = new SupervisorState { WatchAfterUtc = t0, LoginStartUtc = t0, StartedMonoMs = 1000 };
+
+        var signIn = new SupervisorState { WatchAfterUtc = t0, LoginStartUtc = t0 };
+        var early = MakePlain(88, t0.AddSeconds(1));
+        var login = BaseSnap(2500, t0.AddSeconds(2), early);
+        login.LoginEnabled = login.LoginPending = login.IsAtLogin = true;
+        Assert(TakeoverPolicy.Decide(login, signIn).Reason=="sign-in-existing", "login off overrides cold watch");
+        Assert(TakeoverPolicy.Decide(BaseSnap(19000,t0.AddSeconds(19),early), signIn).Reason=="paused-for-instance",
+            "login instance cannot fall through to reconnect after timeout");
+        login.ResolveLogin = true;
+        var optedIn = new SupervisorState { WatchAfterUtc = t0, LoginStartUtc = t0 };
+        Assert(TakeoverPolicy.Decide(login, optedIn).IsLoginConflict, "explicit login consent uses login path");
 
         // 1. Plain instance older than 60s (NO 30s age cap!) still gets confirmed on 2nd tick -> Takeover.
         var plain = MakePlain(122280, t0.AddSeconds(10));
@@ -872,7 +1167,13 @@ static class SupervisorSelfTest {
         public int CloseRequests;
         public Action OnClose;
         public bool IsAlive() { return Alive; }
-        public bool WaitForExit(int ms) { return !Alive; }
+        public Action<int> Wait;
+        public int Waits;
+        public bool WaitForExit(int ms) {
+            Waits++;
+            if (Alive && Wait != null) Wait(ms);
+            return !Alive;
+        }
         public bool VerifyStillMatches(int s) { return Alive; }
         public bool RequestClose(IntPtr h) { CloseRequests++; if (OnClose != null) OnClose(); return true; }
         public bool TerminateVerified() { Terminated = true; Alive = false; return true; }
@@ -888,6 +1189,9 @@ static class SupervisorSelfTest {
         public string Session = "quiet";
         public int Activations;
         public int NodeStarts;
+        public int QuitRequests;
+        public string QuitResult = "sent";
+        public bool RequestedTerminateAccess;
         public Action<long> OnSleepTick;
         public Action OnSessionScan;
 
@@ -897,7 +1201,7 @@ static class SupervisorSelfTest {
         public StoreAppInfo ResolveStoreApp() { return new StoreAppInfo { AppId = Win32Native.CodexAppId, ExePath = @"C:\WindowsApps\OpenAI.Codex_1__2p2nqsd0c76g0\app\ChatGPT.exe", ExeName = "ChatGPT", Version = "1" }; }
         public string ResolveNodeRuntime(StoreAppInfo app) { return "mock-node.exe"; }
         public bool TryEnumerateInstances(StoreAppInfo app, out List<ClientInstance> list) { list = new List<ClientInstance>(LiveInstances); return true; }
-        public int FindVerifiedCdpPort(StoreAppInfo app, int pid, out string st) { st = "verified"; return 43210; }
+        public VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey key, out string st) { st = "verified"; return new VerifiedEndpoint(key, 43210, "mock"); }
         public string InspectSessionActivity() {
             if (OnSessionScan != null) OnSessionScan();
             return Session;
@@ -906,7 +1210,12 @@ static class SupervisorSelfTest {
         public bool HasAnyVisibleAppWindow(int pid) { return Visible; }
         public IntPtr FindMainAppWindow(int pid) { return Visible ? new IntPtr(100) : IntPtr.Zero; }
         public string WindowBlockReason(int pid, IntPtr allowed) { return (allowed == IntPtr.Zero && Visible) ? "still-visible" : ""; }
-        public IHeldProcess OpenVerifiedProcess(InstanceKey key, StoreAppInfo app, bool term) { return Held; }
+        public string RequestQuit(ClientInstance target) { QuitRequests++; return QuitResult; }
+        public IHeldProcess OpenVerifiedProcess(InstanceKey key, StoreAppInfo app, bool term) {
+            RequestedTerminateAccess = term;
+            if (Held != null) Held.Wait = Sleep;
+            return Held;
+        }
         public uint ActivateStoreApp(StoreAppInfo app) {
             Activations++;
             LiveInstances = new List<ClientInstance> {
@@ -914,10 +1223,12 @@ static class SupervisorSelfTest {
             };
             return 9001;
         }
-        public Process StartNodeRenderer(string nodeExe, int port, string runId) { NodeStarts++; return Process.GetCurrentProcess(); }
+        public Process StartNodeRenderer(string nodeExe, VerifiedEndpoint endpoint, string runId) { NodeStarts++; return Process.GetCurrentProcess(); }
         public bool IsEnabled() { return true; }
-        public bool IsPaused() { return false; }
+        public bool AllowColdForce = true, Paused;
+        public bool IsPaused() { return Paused; }
         public bool IsWatchEnabled() { return true; }
+        public bool IsColdForceEnabled() { return AllowColdForce; }
         public bool IsLoginConflictEnabled() { return false; }
         public void Sleep(int ms) {
             NowMs += ms;
@@ -928,6 +1239,248 @@ static class SupervisorSelfTest {
         public void ReportStatus(string s) { }
         public void WriteAttachedPid(int pid) { }
         public void ClearAttachedPid() { }
+    }
+
+    static void TestDelayedDesktop() {
+        // Reproduce a splash that owns keyboard focus for 36 s, outliving
+        // the original 12 s quit timeout. No actual window or input needed.
+        var born = DateTime.UtcNow.AddSeconds(-41);
+        var plain = MakePlain(504, born);
+        var st = new SupervisorState { WatchAfterUtc = born.AddSeconds(-1) };
+        var snap = BaseSnap(2000, born.AddSeconds(2), plain);
+        snap.RequireQuit = true;
+        plain.QuitTarget = new QuitFocus(plain.MainWindow, plain.MainWindow, 42);
+        string dir = Path.Combine(Path.GetTempPath(), "pt-ready-" + Guid.NewGuid().ToString("N"));
+        string day = Path.Combine(dir, born.ToString("yyyy'/'MM'/'dd", CultureInfo.InvariantCulture));
+        Directory.CreateDirectory(day);
+        try {
+            var gate = new DesktopStartup(dir);
+            string file = Path.Combine(day, "codex-desktop-" + Guid.NewGuid() + "-504-t0-i1-123456-0.log");
+            string milestone = born.AddSeconds(40).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
+                + " info [electron-message-handler] client.performance.span durationMs=36478.3 name=home_composer_editable rendererWindowAppearance=primary";
+            Assert(!gate.Ready(plain.Key, snap.UtcNow), "missing log protects unconfirmed desktop");
+            File.WriteAllText(file, "window ready-to-show\n" + milestone.Replace("primary", "secondary") + "\n"
+                + milestone.Replace("home_composer_editable", "desktop_startup_splash_v1") + "\n");
+            File.WriteAllText(file.Replace("-504-", "-503-"), milestone + "\n");
+            for (int n = 2; n <= 40; n++) {
+                snap.UtcNow = born.AddSeconds(n);
+                snap.MonoNowMs = n * 1000;
+                snap.DesktopReady = gate.Ready(plain.Key, snap.UtcNow);
+                var wait = TakeoverPolicy.Decide(snap, st);
+                Assert(!snap.DesktopReady && wait.Action == TakeoverActionKind.None && st.LastFocus == null,
+                    "no shortcut or focus credit while startup is blocked");
+                if (n == 21) Assert(wait.Reason == "waiting-desktop-ui", "12:35:09 blocked");
+            }
+            File.AppendAllText(file, milestone);
+            Assert(!gate.Ready(plain.Key, snap.UtcNow), "partial line");
+            File.AppendAllText(file, "\r\n");
+            snap.DesktopReady = gate.Ready(plain.Key, snap.UtcNow);
+            Assert(snap.DesktopReady && gate.Marker == "composer", "primary ready");
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-settle", "fresh foreground after splash");
+            snap.MonoNowMs += 401;
+            snap.UtcNow = born.AddSeconds(40.401);
+            Assert(TakeoverPolicy.Decide(snap, st).Action == TakeoverActionKind.Takeover, "eligible after startup");
+            Assert(!gate.Ready(new InstanceKey(504, born.AddSeconds(40.1).ToFileTimeUtc()), snap.UtcNow),
+                "reused PID cannot inherit readiness");
+            snap.UtcNow = born.AddSeconds(46);
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-manual", "never close an old window");
+        } finally { Directory.Delete(dir, true); }
+    }
+
+    static void TestBoundReopen() {
+        var host = new MockHost { AllowColdForce = false };
+        var plain = MakePlain(504, host.NowUtc.AddMinutes(-1));
+        host.LiveInstances.Add(plain);
+        host.Held = new MockHeld { Pid = 504, BirthFileTime = plain.Key.BirthFileTime };
+        var app = host.ResolveStoreApp();
+        var args = new[] { "--reopen-once", "504", plain.Key.BirthFileTime.ToString(CultureInfo.InvariantCulture) };
+        Assert(PowerTools.BindReopen(new[] { "--login" }, host, app) == null, "no login replay");
+        Assert(PowerTools.BindReopen(new[] { "--reopen-once", "504", "1" }, host, app) == null, "wrong process birth");
+        host.LiveInstances.Add(MakePlain(505, host.NowUtc));
+        Assert(PowerTools.BindReopen(args, host, app) == null, "ambiguous instance");
+        host.LiveInstances.RemoveAt(1);
+        using (var held = PowerTools.BindReopen(args, host, app)) {
+            Assert(held != null && !host.RequestedTerminateAccess && !held.WaitForExit(0), "wait without termination rights");
+            var snap = BaseSnap(host.NowMs, host.NowUtc, plain);
+            var st = new SupervisorState();
+            snap.ReopenArmed = true;
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "waiting-manual-exit", "original still open");
+            plain.HasVisibleWindow = false;
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "waiting-manual-exit", "hidden is not exited");
+            host.Held.Alive = false;
+            snap.Instances.Clear();
+            Assert(held.WaitForExit(0) && TakeoverPolicy.Decide(snap, st).Reason == "reopen-after-exit", "exit confirmed");
+            snap.ReopenArmed = st.ReopenClientSeen = false;
+            host.LiveInstances.Clear();
+            var worker = new TakeoverExecutor(host);
+            Assert(worker.OpenAndAttach("777777777777", "reopen-after-exit").Succeeded &&
+                host.Activations == 1 && host.NodeStarts == 1, "one activation and one attach");
+            host.LiveInstances.Clear();
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "app-not-running", "one use only");
+            Assert(host.QuitRequests == 0 && host.Held.CloseRequests == 0 && !host.Held.Terminated, "passive only");
+        }
+    }
+
+    static void TestQuit() {
+        var host = new MockHost { AllowColdForce = false };
+        var now = host.NowUtc;
+        var plain = MakePlain(504, now.AddSeconds(-2));
+        host.LiveInstances.Add(plain);
+        host.Held = new MockHeld { Pid = 504, BirthFileTime = plain.Key.BirthFileTime };
+        var st = new SupervisorState { WatchAfterUtc = now.AddSeconds(-5) };
+        var snap = BaseSnap(10000, now, plain);
+        snap.RequireQuit = true;
+        snap.DesktopReady = true;
+        TakeoverPolicy.Decide(snap, st);
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-focus", "background window retained");
+        plain.QuitTarget = new QuitFocus(plain.MainWindow, plain.MainWindow, 42);
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-settle", "foreground settling");
+        Assert(TakeoverPolicy.ForegroundProbeMs("quit-focus", 0)==125 &&
+            TakeoverPolicy.ForegroundProbeMs("session-busy", 0)==500, "fast checks limited to startup");
+        snap.MonoNowMs += TakeoverPolicy.ForegroundProbeMs("quit-settle", 0) - 1;
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-settle", "guard is still at least 400ms");
+        snap.MonoNowMs++;
+        plain.QuitTarget = new QuitFocus(plain.MainWindow, plain.MainWindow, 43);
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-settle", "input invalidates sample");
+        snap.MonoNowMs += 500;
+        snap.SessionState = "active-turn";
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "session-busy", "active session protected");
+        snap.SessionState = "quiet";
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-settle", "recheck after busy");
+        snap.MonoNowMs += 500;
+        Assert(TakeoverPolicy.Decide(snap, st).Action == TakeoverActionKind.Takeover, "fresh quiet foreground");
+        Assert(!TakeoverPolicy.CanRequestQuit(plain, now.AddSeconds(46)), "no delayed shortcut");
+        var exec = new TakeoverExecutor(host);
+        int commits = 0;
+        Func<TakeoverResult> attempt = delegate {
+            return exec.ExecuteTakeover(plain, false, false, "qabbbbbbbbbb", delegate { commits++; });
+        };
+        host.Session = "active-turn";
+        Assert(attempt().Outcome == "session-busy" && host.QuitRequests == 0, "session changed");
+        host.Session = "quiet";
+        host.OnSessionScan = delegate { host.LiveInstances.Add(MakePlain(505, now)); };
+        Assert(attempt().Outcome == "quit-target-changed" && host.QuitRequests == 0, "competing instance");
+        host.OnSessionScan = null;
+        host.LiveInstances.RemoveAt(1);
+        int scans = 0;
+        host.OnSessionScan = delegate { if (++scans == 2) host.Session = "active-recent"; };
+        Assert(attempt().Outcome == "session-busy" && host.QuitRequests == 0, "last moment writing");
+        host.OnSessionScan = null;
+        host.Session = "quiet";
+        host.QuitResult = "focus-changed";
+        Assert(attempt().Outcome == "quit-focus-changed" && commits == 0, "last moment foreground change");
+        host.QuitResult = "rejected";
+        Assert(attempt().Outcome == "quit-rejected" && commits == 0, "failed shortcut not counted as a restart");
+        host.QuitResult = "sent";
+        var refusal = attempt();
+        Assert(refusal.Outcome == "quit-unconfirmed" && commits == 1 && host.Activations == 0, "ignored quit");
+        TakeoverPolicy.RecordUnfinished(st, plain.Key, refusal, snap.MonoNowMs);
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "quit-unconfirmed" && st.PausedInstance == null, "do not repeat into a prompt");
+        plain.HasVisibleWindow = false;
+        TakeoverPolicy.Decide(snap, st);
+        Assert(st.AwaitingHide == null, "hide releases visible-window guard");
+        plain.HasVisibleWindow = true;
+        host.OnSleepTick = delegate(long ms) { host.Visible = false; };
+        var resident = attempt();
+        Assert(resident.Outcome == "resident-kept" && host.Activations == 0, "wait for actual exit");
+        st = new SupervisorState { WatchAfterUtc = now.AddSeconds(-5) };
+        TakeoverPolicy.RecordUnfinished(st, plain.Key, resident, snap.MonoNowMs);
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "backoff" && st.PausedInstance == null, "retry distinct from skip");
+        for(int i=0;i<31;i++) {
+            snap.MonoNowMs += 500;
+            snap.UtcNow = snap.UtcNow.AddMilliseconds(500);
+            TakeoverPolicy.Decide(snap, st);
+        }
+        Assert(TakeoverPolicy.Decide(snap, st).Action == TakeoverActionKind.Takeover, "bounded retry after re-show");
+        st.PausedInstance = plain.Key;
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "paused-for-instance", "explicit skip persists");
+        host.Visible = true;
+        long sentAt = host.NowMs;
+        host.OnSleepTick = delegate(long ms) {
+            host.Visible = false;
+            if (ms - sentAt > 5100 && host.Held.Alive) { host.Held.Alive = false; host.LiveInstances.Clear(); }
+        };
+        Assert(attempt().Succeeded && host.Activations == 1 && host.NodeStarts == 1, "slow normal quit then attach");
+        Assert(host.Held.Waits > 0, "normal quit must wait on the original process handle");
+        Assert(!host.RequestedTerminateAccess && !host.Held.Terminated && host.Held.CloseRequests == 0, "no close or termination fallback");
+        string tmp = Path.Combine(Path.GetTempPath(), "pt-pid-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try {
+            var native = new NativeSupervisorHost(tmp, null, null, null, null);
+            string pidFile = Path.Combine(tmp,"attached.pid");
+            native.WriteAttachedPid(504);
+            native.ClearStalePid(101, null);
+            Assert(File.Exists(pidFile), "prior exit cannot clear a new pid");
+            native.ClearStalePid(504, null);
+            Assert(!File.Exists(pidFile), "pid cleared at renderer exit");
+            native.WriteAttachedPid(505);
+            native.ClearStalePid(0, new List<ClientInstance>{plain});
+            Assert(!File.Exists(pidFile), "old pid cleared at startup");
+        } finally { Directory.Delete(tmp, true); }
+    }
+
+    static void TestSignInAndResidence() {
+        var host = new MockHost { AllowColdForce = false };
+        var worker = new TakeoverExecutor(host);
+        var st = new SupervisorState { LoginStartUtc = host.NowUtc, WatchAfterUtc = host.NowUtc };
+        var snap = BaseSnap(host.NowMs, host.NowUtc, null);
+        snap.LoginPending = snap.LoginEnabled = true;
+        snap.WatchNew = false;
+        snap.ProbeOk = false;
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "probe-unknown", "failed probe never starts app");
+        snap.ProbeOk = true;
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "login-launch", "sign-in starts client once");
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "app-not-running", "no duplicate sign-in during activation");
+        long beforeActivation = host.NowMs;
+        Assert(worker.OpenAndAttach("0123456789ab", "login-launch").Succeeded, "sign-in activation");
+        Assert(host.NowMs-beforeActivation == 100, "ready endpoint uses the first startup probe");
+        var app = host.LiveInstances[0];
+        snap.Instances = host.LiveInstances;
+        snap.VerifiedCdpPort = 1;
+        Assert(TakeoverPolicy.Decide(snap, st).Action == TakeoverActionKind.Attach, "helper can rejoin resident client");
+        snap.NodeAttached = true;
+        snap.AttachedInstance = app.Key;
+        Assert(!TakeoverPolicy.IsResident(snap), "mount required before idle");
+        snap.NodeMounted = true;
+        for (int i = 0; i < 20; i++) {
+            app.HasVisibleWindow = (i % 2) != 0;
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == (app.HasVisibleWindow ? "already-attached" : "resident"),
+                "hide and restore reuse the same connection");
+        }
+        app.HasVisibleWindow = false;
+        snap.AttachedInstance = new InstanceKey(app.Key.Pid, app.Key.BirthFileTime + 1);
+        Assert(!TakeoverPolicy.IsResident(snap), "reused PID is not the connected app");
+        snap.Instances.Clear();
+        Assert(TakeoverPolicy.Decide(snap, st).Reason == "app-not-running", "Ctrl+Q stays quit");
+        var ordinary = MakePlain(723, host.NowUtc.AddSeconds(1));
+        snap.Instances.Add(ordinary);
+        snap.NodeMounted = snap.NodeAttached = snap.LoginPending = false;
+        for (int i = 0; i < 8; i++) {
+            snap.MonoNowMs += 1800;
+            snap.UtcNow = snap.UtcNow.AddMilliseconds(1800);
+            ordinary.HasVisibleWindow = i != 3;
+            Assert(TakeoverPolicy.Decide(snap, st).Reason == "watch-disabled", "native taskbar launch stays open");
+        }
+        Assert(worker.OpenAndAttach("0123456789ab", "tray-double-click").Outcome == "competing-client",
+            "concurrent taskbar start wins");
+        var race = new SupervisorState { LoginStartUtc = host.NowUtc };
+        snap.LoginPending = snap.WatchNew = true;
+        Assert(TakeoverPolicy.Decide(snap, race).Reason == "sign-in-existing", "preserve ordinary app without login timing hints");
+        snap.LoginPending = false;
+        Assert(TakeoverPolicy.Decide(snap, race).Reason == "paused-for-instance", "no delayed cold takeover after sign-in");
+        var concurrent = new SupervisorState { WatchAfterUtc = host.NowUtc };
+        TakeoverPolicy.PreserveSignInClients(concurrent, snap.UtcNow);
+        Assert(TakeoverPolicy.Decide(snap, concurrent).Reason == "existing-instance", "native activation during launch wins");
+        snap.LoginPending = true;
+        snap.Instances.Clear();
+        Assert(TakeoverPolicy.Decide(snap, race).Reason == "app-not-running", "quick quit does not trigger delayed launch");
+        Assert(host.Activations == 1 && host.NodeStarts == 1 && host.QuitRequests == 0 && !host.RequestedTerminateAccess,
+            "one launch, one worker, no close or force");
+        host.Paused = true;
+        Assert(!worker.OpenAndAttach("0123456789ab", "tray-double-click").Succeeded, "honor pause");
+        host.Paused = false;
+        Assert(worker.OpenAndAttach("0123456789ab", "tray-double-click").Succeeded && host.Activations == 2,
+            "explicit open after full quit");
     }
 
     static void TestExecutorFlows() {
@@ -976,5 +1529,37 @@ static class SupervisorSelfTest {
         var res4 = new TakeoverExecutor(host4).ExecuteTakeover(plain4, false, false, "abcdef012349");
         Assert(res4.Outcome == "window-reopened" && !host4.Held.Terminated && host4.Activations == 0,
             "reopened during session scan: " + res4.Outcome);
+
+        var user = new MockHost();
+        user.LiveInstances.Add(plain);
+        user.Held = new MockHeld { Pid = plain.Key.Pid, BirthFileTime = plain.Key.BirthFileTime,
+            OnClose = delegate { user.Visible = false; } };
+        var manual = new TakeoverExecutor(user);
+        foreach (var busy in new[] {"active-turn","active-recent","unavailable"}) {
+            user.Session = busy;
+            var result = manual.ExecuteTakeover(plain,false,true,"aaaaaaaaaaaa");
+            Assert(result.Outcome == "session-busy" && user.Held.CloseRequests == 0, "manual busy " + busy);
+        }
+        user.Session = "quiet";
+        user.Paused = true;
+        Assert(manual.ExecuteTakeover(plain,false,true,"aaaaaaaaaaaa").Outcome == "cancelled", "paused manual");
+        user.Paused = false;
+        Assert(manual.ExecuteTakeover(plain,false,true,"aaaaaaaaaaaa").Outcome == "quit-manual", "manual never forces");
+        user.Visible = true;
+        user.AllowColdForce = false;
+        Assert(manual.ExecuteTakeover(plain,false,false,"aaaaaaaaaaaa").Outcome == "quit-manual" &&
+            user.Held.CloseRequests == 0 && user.QuitRequests == 0, "missing foreground sample leaves window untouched");
+        user.AllowColdForce = true;
+        user.Visible = true;
+        user.OnSleepTick = delegate(long ms) { user.AllowColdForce = false; };
+        Assert(manual.ExecuteTakeover(plain,false,false,"aaaaaaaaaaaa").Outcome == "resident-kept", "consent withdrawn");
+        Assert(!user.Held.Terminated && user.Activations == 0, "no force without current consent");
+        var enhanced = new ClientInstance { Kind=ClientKind.Enhanced, Key=plain.Key };
+        Assert(manual.AttachExisting(enhanced,"aaaaaaaaaaaa").Outcome == "client-changed", "stale attach classification");
+        user.LiveInstances[0] = enhanced;
+        user.Paused = true;
+        Assert(!manual.AttachExisting(enhanced,"aaaaaaaaaaaa").Succeeded && user.NodeStarts == 0, "pause cancels attach");
+        user.Paused = false;
+        Assert(manual.AttachExisting(enhanced,"aaaaaaaaaaaa").Succeeded && user.NodeStarts == 1, "verified reattach");
     }
 }

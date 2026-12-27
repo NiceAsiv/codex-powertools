@@ -15,6 +15,8 @@
   let current,disposed=false
   // An unfinished rate belongs to the window, independent of view and language.
   const priceDrafts=new Map()
+  // Native options are device-local and never part of an exported preference set.
+  let startupState='',startupCommand=null,startupTimer
   let priceTier='standard',priceBand='short'
   function changeLanguage(){
     if(disposed)return
@@ -183,6 +185,7 @@
     receive:(...a)=>current.receive(...a),history:(...a)=>current.history(...a),
     pricing:(...a)=>current.pricing(...a),updates:(...a)=>current.updates(...a),
     detection:(...a)=>current.detection(...a),
-    dispose(){disposed=true;current.dispose()}
+    startup:info=>current.receiveStartup(info),
+    dispose(){disposed=true;clearTimeout(startupTimer);current.dispose()}
   }
 })

@@ -13,7 +13,7 @@ const part=native.slice(native.indexOf('let lastId,'),native.indexOf('async func
 let count=0,bytes=1,used=20,reply
 const probe={id:'demo',contextOpen:false}
 const refresh=runInNewContext(part+'\nrefresh',{
-  process:{argv:['--once']},smoke:false,phase:'',managed:false,detection:{busy:false},lastTargets:1,
+  process:{argv:['--once']},tray:null,smoke:false,phase:'',managed:false,detection:{busy:false},lastTargets:1,
   trace:()=>{},host:{sync:()=>{}},deliver:()=>{},locate:()=>true,
   fs:{writeFileSync:()=>{},statSync:()=>({mtimeMs:1,size:bytes})},path:{join:()=>''},
   stats:()=>({usage:{total_tokens:used}}),

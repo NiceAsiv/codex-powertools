@@ -348,6 +348,12 @@ section[popover] .chat-tools svg{width:13px;height:13px}
 .pref-section [data-option] input[type=range]{cursor:pointer}
 .pref-section .option input[type=range]{width:clamp(110px,30cqw,270px)}
 .pref-section [data-option] .pick-btn{max-width:min(240px,40cqw)}
+[data-startup-panel] .pick-btn:disabled{opacity:.65;cursor:wait}
+[data-startup-panel] [data-advanced-startup]{color:var(--sub);font-weight:500}
+[data-startup-panel] [aria-expanded=true][data-advanced-startup] svg{transform:rotate(90deg)}
+[data-startup-panel] #pt-force-risk{display:block;padding:12px 16px;margin:0 14px 2px;border-radius:12px;background:var(--tint);line-height:18px}
+[data-startup-panel] [data-advanced-startup]+small{margin-top:0}
+[data-startup-panel] #pt-force[hidden]{display:none}
 .single-reset{display:grid;place-items:center;color:var(--sub);width:28px;height:28px;border-radius:50%}
 .single-reset:hover{background:var(--rail)}
 .pref-section .preview{min-height:52px}

@@ -21,11 +21,13 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     ensureEntry()
     const current=readPage()
     if(current!==selected){
+      const preloading=!selected&&!report&&reportId
       if(selected)modal?.close()
       changeHistoryScope()
       clearDetection()
       for(const v of views)v.close()
       selected=current;data=null;detail={};want=false;update()
+      if(preloading)queueHistory()
     }
     applyExtras()
     const button=first('[data-composer-navigation-target="reasoning"]') ||
@@ -87,8 +89,36 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     update()
     return true
   }
-  const interval=setInterval(()=>{if(!document.hidden)sync()},650)
+  // The shell, navigation and composer can mount in separate React commits.
+  // Watch only added targets during startup; normal navigation keeps the slow timer.
+  let bootObserver,bootFrame,bootTimeout
+  function stopBootWatch(){
+    bootObserver?.disconnect();bootObserver=null
+    cancelAnimationFrame(bootFrame);clearTimeout(bootTimeout)
+    bootFrame=0
+  }
+  function syncShell(){
+    sync()
+    if(bootObserver&&entry?.isConnected&&anchor?.isConnected)stopBootWatch()
+  }
+  const interval=setInterval(()=>{if(!document.hidden)syncShell()},650)
   sync()
+  if(!entry?.isConnected||!anchor?.isConnected){
+    const targets='[data-sidebar-nav-list],[data-sidebar-destination],[data-sidebar-nav-list] button,[data-sidebar-nav-list] a,[data-composer-navigation-target="reasoning"],[data-composer-footer-responsive],[data-composer-footer-responsive] button'
+    bootObserver=new MutationObserver(records=>{
+      if(bootFrame||document.hidden)return
+      for(const record of records)for(const node of record.addedNodes){
+        if(node.nodeType!==1||(!node.matches(targets)&&!node.querySelector(targets)))continue
+        bootFrame=requestAnimationFrame(()=>{
+          bootFrame=0
+          if(!document.hidden)syncShell()
+        })
+        return
+      }
+    })
+    bootObserver.observe(document,{childList:true,subtree:true})
+    bootTimeout=setTimeout(stopBootWatch,10000)
+  }
   if(carry&&carry.selected===selected){
     data=carry.data;detail=carry.detail;report=carry.report
     if(report)indexProjects(report.sessions)
@@ -103,16 +133,17 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       if(modal&&editing)return false
       return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group,settings:settingsState()}
     },
-    version:'__PT_VERSION__',uiRevision:20,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,
+    version:'__PT_VERSION__',uiRevision:23,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,receiveStartup,paintStartup,
     probe(){
-      sync()
+      syncShell()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
       const reading=contextOpen()
       return {id:selected,report:decoding===reportId?0:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want&&reading,contextOpen:reading,
-        locale,detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
+        locale,startup:startupProbe(),detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },
     dispose(){
+      stopBootWatch()
       clearDetection();clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
       for(const f of faces)document.fonts.delete(f)
     }

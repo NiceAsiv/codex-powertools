@@ -1,5 +1,27 @@
 # 更新日志
 
+## v0.10.11
+
+[简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.11/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.11/README.en.md)
+
+### Windows 桌面版
+
+**升级方式**　此版本更新了原生托盘助手。从 v0.10.10 或更早版本升级，请下载并运行 `Codex-PowerTools-v0.10.11-Setup.exe`。安装器保留现有的登录偏好。安装前请先保存工作。
+
+- **启动与连接**　双击托盘图标可显示 Codex 窗口。登录启动和自动重开选项移至「设置 → 系统与维护 → 启动与连接」。强制退出选项默认关闭，单独放在高级选项中。
+- **慢启动处理**　启用自动重开且关闭强退时，助手等待主界面报告就绪，再核对前台焦点和本机会话状态。启动后 45 秒内无法确认时保留窗口。普通窗口重开时仍可能短暂闪屏。
+- **一次重开**　若普通窗口还未连接，在托盘选择「下次退出后重开一次」，保存工作后按 Ctrl+Q。助手等待客户端完全退出后再打开同一个商店版应用。窗口仅隐藏到后台时不会重复启动。
+- **界面加载**　侧栏和输入框分批出现时分别挂载，启动阶段结束后恢复常规检查频率。连接前核对本机监听进程和浏览器端点，排除快捷聊天和悬浮窗口。
+
+### Windows desktop
+
+**Upgrade**　This version updates the native tray helper. To upgrade from v0.10.10 or earlier, save your work and run `Codex-PowerTools-v0.10.11-Setup.exe`. The installer keeps your sign-in preferences.
+
+- **Startup and connection**　Double-click the tray icon to show Codex. Configure sign-in and automatic reopening under **Settings → System → Startup and connection**. Force-quit options are under **Advanced** and off by default.
+- **Slow starts**　With automatic reopening enabled and forced exit off, the helper waits for the main interface to report readiness before checking focus and local session activity. It leaves the window open if it cannot confirm readiness within 45 seconds of launch. Reopening an ordinary window can still cause a brief flash.
+- **One-time restart**　If an ordinary window is disconnected, choose **Reopen once after quitting** in the tray, save your work and press Ctrl+Q. The helper waits for the client to exit before starting the same Store app. Hiding a window leaves the existing process running.
+- **Interface loading**　The sidebar and composer can attach independently as they appear. Polling returns to its normal interval after startup. Connection checks verify the local listener and browser endpoint and exclude quick chat and overlay windows.
+
 ## v0.10.10
 
 [简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.10/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.10/README.en.md)

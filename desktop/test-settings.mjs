@@ -1,5 +1,7 @@
 // Synthetic preferences in Preview.html only. No live client or user data.
 import fs from 'node:fs'
+import {PassThrough} from 'node:stream'
+import {connectStartup} from './dist/runtime.mjs'
 import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
@@ -106,6 +108,130 @@ try{
       assert.deepEqual(clipped,[],width+' '+g+' '+clipped)
     }
   }
+  // Exercise the packaged stdio bridge against the real UI. No client or native
+  // sign-in item is used, and only fixed messages are allowed on either pipe.
+  const wire=new PassThrough(),sent=[]
+  let wakes=0
+  const tray=connectStartup(wire,{write:line=>sent.push(line.trim())},()=>wakes++)
+  assert.equal(tray.pollMs(true),1400)
+  wire.write('PT1 background\n')
+  assert.equal(tray.pollMs(true),6000)
+  assert.equal(tray.pollMs(false),1400)
+  wire.write('PT1 foreground invalid\n')
+  assert.equal(wakes,0)
+  wire.write('PT1 foreground\nPT1 foreground\n')
+  assert.equal(wakes,1)
+  assert.equal(tray.pollMs(true),1400)
+  let opens=0
+  const run=expr=>{
+    const prefix='globalThis.__codexPowerTools.startup('
+    assert.ok(expr.startsWith(prefix))
+    const data=JSON.parse(expr.slice(prefix.length,-1))
+    if(data.open)opens++
+    return page.evaluate(data=>pt.startup(data),data)
+  }
+  const sync=async()=>tray.sync(run,await page.evaluate(()=>pt.probe()))
+  const receive=async(line)=>{wire.write(line+'\r\n');await sync()}
+  const approve=async(action,state,status='ok')=>{
+    await sync()
+    const match=/^PT1 ([a-f0-9]{12}) (\w+)$/.exec(sent.at(-1))
+    assert.equal(match?.[2],action)
+    const count=sent.length
+    await sync()
+    assert.equal(sent.length,count,'one request per gesture')
+    await receive('PT1 '+match[1]+' '+status+' '+state)
+    assert.equal(await page.evaluate(()=>pt.probe().startup.command),null)
+  }
+  const option=async(key,n)=>{
+    await el('[data-picker='+key+']').click()
+    await page.getByRole('option').nth(n).click()
+  }
+  const advanced=el('[data-advanced-startup]')
+  const loginForce=el('input[data-startup=loginForce]'),coldForce=el('input[data-startup=coldForce]')
+  await page.setViewportSize({width:1180,height:850})
+  await el('[data-close]').click()
+  assert.deepEqual(sent,['PT1 0 read'])
+  await receive('PT1 0 ok 00001')
+  for(let i=0;i<12;i++)await sync()
+  assert.equal(sent.length,1,'no repeated reads at idle')
+  await page.locator('[data-powertools-entry]').click()
+  await el('[data-tab=settings]').click()
+  await group('system')
+  assert.ok(await advanced.isVisible(),'settings warm before first panel sync')
+  await el('[data-close]').click()
+  await receive('PT1 0 open 39999')
+  assert.equal(opens,0)
+  await receive('PT1 0 open 00001')
+  await sync()
+  assert.equal(opens,1)
+  assert.equal(await el('[data-group=system]').getAttribute('aria-pressed'),'true')
+  assert.equal(await advanced.getAttribute('aria-expanded'),'false')
+  assert.deepEqual(sent,['PT1 0 read'])
+  await advanced.click()
+  assert.ok(await loginForce.isDisabled()&&await coldForce.isDisabled())
+  assert.ok(!await loginForce.isChecked()&&!await coldForce.isChecked())
+  await option('login',2)
+  await approve('login2','20001')
+  assert.match(await el('#pt-login-hint').innerText(),/只打开一次|once at sign-in/i)
+  assert.match(await el('#pt-watch-hint').innerText(),/双击|double-click/i)
+  assert.ok(await focused('[data-picker=login]'))
+  assert.ok(await loginForce.isEnabled()&&await coldForce.isDisabled())
+  await loginForce.evaluate(e=>e.click())
+  assert.equal(await page.evaluate(()=>pt.probe().startup.command),null)
+  await loginForce.click()
+  await approve('loginForce1','20001','cancel')
+  assert.ok(!await loginForce.isChecked())
+  await loginForce.click()
+  await approve('loginForce1','20101')
+  assert.ok(await loginForce.isChecked())
+  await el('[data-picker=watch]').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await approve('watch1','21101')
+  assert.match(await el('#pt-watch-hint').innerText(),/闪屏|disappear/i)
+  assert.ok(await coldForce.isEnabled())
+  await coldForce.click()
+  await approve('coldForce1','21111')
+  assert.ok(await coldForce.isChecked())
+  await option('watch',0)
+  await approve('watch0','20101')
+  assert.ok(!await coldForce.isChecked()&&await coldForce.isDisabled()&&await loginForce.isChecked())
+  await option('login',1)
+  await approve('login1','20101','error')
+  assert.ok(await loginForce.isChecked())
+  await option('login',1)
+  await approve('login1','10001')
+  assert.ok(!await loginForce.isChecked()&&await loginForce.isDisabled())
+  await receive('PT1 0 ok 10000')
+  assert.match(await el('[data-startup-panel]').innerText(),/paused/)
+  assert.ok(!Object.keys(await pref()).some(k=>/^(login|watch|coldForce|loginForce)$/.test(k)))
+  await search.fill('force quit')
+  assert.ok(await loginForce.isVisible()&&await coldForce.isVisible())
+  await advanced.click()
+  assert.ok(!await loginForce.isVisible())
+  await advanced.click()
+  await receive('PT1 0 open 21001')
+  assert.equal(await search.inputValue(),'')
+  const before=sent.length
+  await tray.sync(run,{startup:{seen:'21001',command:{id:'deadbeefabcd',action:'watch0\nexit'}}})
+  assert.equal(sent.length,before)
+  for(const lang of ['en','zh']){
+    await page.evaluate(lang=>{document.documentElement.lang=lang;pt.probe()},lang)
+    if(await advanced.getAttribute('aria-expanded')==='false')await advanced.click()
+    for(const width of [1240,760,540,420,365,320]){
+      await page.setViewportSize({width,height:830})
+      const box=el('[data-startup-panel]')
+      const overflow=await box.evaluate(root=>[root,...root.querySelectorAll('.option')].some(n=>n.scrollWidth>n.clientWidth+1))
+      assert.equal(overflow,false,lang+' '+width)
+      if(width===1240){
+        assert.ok(await box.locator('.pick-btn span').evaluateAll(labels=>labels.every(n=>n.scrollWidth<=n.clientWidth+1)))
+        await box.screenshot({path:'dist/startup-'+lang+'-'+width+'.png'})
+      }
+    }
+  }
+  tray.close()
+  assert.equal(wire.listenerCount('data'),0)
+  console.log('OK: tray settings navigation, pipe protocol, dependencies, consent, language, keyboard and layout')
   assert.deepEqual(errors,[])
   console.log('OK: keyboard search, dependencies, filtered reset, draft isolation, save failure, 6 groups at 6 widths')
 }finally{await browser.close()}

@@ -57,23 +57,70 @@ function Get-PTPortFiles($app){
   foreach($dir in $app.Profiles){Join-Path $dir $suffix}
  }
 }
+function Read-PTPortText($path){
+  $item=Get-Item -LiteralPath $path -ErrorAction Stop
+  if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){return}
+  $file=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+  try{
+    if($file.Length -gt 512){return}
+    $reader=[IO.StreamReader]::new($file)
+    $chars=New-Object char[] 513
+    $count=$reader.ReadBlock($chars,0,$chars.Length)
+    if($count -le 512){return [string]::new($chars,0,$count)}
+  }finally{$file.Dispose()}
+}
+function Test-PTListener($port,$owner){
+  $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop)
+  $count=0
+  foreach($item in $listeners){
+    if($item.OwningProcess -ne $owner -or $item.LocalAddress -notin '127.0.0.1','::1'){return $false}
+    if($item.LocalAddress -eq '127.0.0.1'){$count++}
+  }
+  return ($count -eq 1 -and $listeners.Count -le 2)
+}
+function Read-PTVersion($port){
+  $request=[Net.HttpWebRequest]::Create("http://127.0.0.1:$port/json/version")
+  $request.Proxy=$null
+  $request.AllowAutoRedirect=$false
+  $request.KeepAlive=$false
+  $request.Timeout=2000
+  $request.ReadWriteTimeout=2000
+  $response=$request.GetResponse()
+  try{
+    if([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 16384){return}
+    $reader=[IO.StreamReader]::new($response.GetResponseStream())
+    $chars=New-Object char[] 16385
+    $count=$reader.ReadBlock($chars,0,$chars.Length)
+    if($count -gt 16384){return}
+    $info=ConvertFrom-Json -InputObject ([string]::new($chars,0,$count)) -ErrorAction Stop
+    if($info -is [PSCustomObject] -and $info.PSObject.Properties.Name -ccontains 'webSocketDebuggerUrl' -and $info.webSocketDebuggerUrl -is [string]){
+      return $info.webSocketDebuggerUrl
+    }
+  }finally{$response.Dispose()}
+}
 function Get-PTPort($app,$owner){
  $script:ptPortStatus='no-port-file'
+ $script:ptBrowserPath=$null
+ if($owner -le 0){return}
  foreach($path in (Get-PTPortFiles $app)){
   if(!(Test-Path -LiteralPath $path -PathType Leaf)){continue}
   try{
    $script:ptPortStatus='invalid-record'
-   $lines=@(Get-Content -LiteralPath $path -TotalCount 2 -ErrorAction Stop)
-   if($lines.Count -ne 2){continue}
-   if($lines[0] -notmatch '^\d{1,5}$' -or $lines[1] -notmatch '^/devtools/browser/[\da-f-]+$'){continue}
-   $port=[int]$lines[0]
-   if($port -lt 1 -or $port -gt 65535){continue}
+   $text=Read-PTPortText $path
+   if(!$text -or $text -cnotmatch '\A([1-9][0-9]{0,4})\r?\n(/devtools/browser/[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12})(?:\r?\n)?\z'){continue}
+   $port=[int]$Matches[1]
+   $browserPath=$Matches[2]
+   if($port -gt 65535){continue}
    $script:ptPortStatus='no-matching-listener'
-   if(!(Get-NetTCPConnection -LocalAddress 127.0.0.1 -State Listen -LocalPort $port -OwningProcess $owner -ErrorAction SilentlyContinue)){continue}
+   if(!(Test-PTListener $port $owner)){continue}
    $script:ptPortStatus='endpoint-unavailable'
-   $info=Invoke-RestMethod "http://127.0.0.1:$port/json/version" -MaximumRedirection 0 -TimeoutSec 2 -ErrorAction Stop
+   $actual=Read-PTVersion $port
    $script:ptPortStatus='identity-mismatch'
-   if($info.webSocketDebuggerUrl -eq "ws://127.0.0.1:$port$($lines[1])"){$script:ptPortStatus='verified';return $port}
+   if($actual -ceq "ws://127.0.0.1:$port$browserPath" -and (Test-PTListener $port $owner)){
+     $script:ptBrowserPath=$browserPath
+     $script:ptPortStatus='verified'
+     return $port
+   }
   }catch{}
  }
 }

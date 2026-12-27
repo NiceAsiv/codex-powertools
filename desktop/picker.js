@@ -18,7 +18,8 @@
       const name=select.getAttribute('aria-label')
       trigger.type='button'
       trigger.className='pick-btn'
-      trigger.dataset.picker=select.dataset.filter||select.dataset.pref
+      trigger.dataset.picker=select.dataset.filter||select.dataset.pref||select.dataset.startup
+      trigger.disabled=select.disabled
       trigger.setAttribute('aria-haspopup','listbox')
       if(select.hasAttribute('aria-describedby'))trigger.setAttribute('aria-describedby',select.getAttribute('aria-describedby'))
       trigger.setAttribute('aria-expanded','false')
@@ -64,7 +65,7 @@
       li.title=option.textContent
       li.innerHTML=`<span>${esc(option.textContent)}</span>${ico('check')}`
       li.onpointermove=()=>highlight(i,false)
-      li.onclick=e=>{e.stopPropagation();choose(i)}
+      li.onclick=e=>{e.stopPropagation();choose(i,e.isTrusted)}
       list.append(li)
       return li
     })
@@ -78,10 +79,14 @@
       list.setAttribute('aria-activedescendant',option.id)
       if(scroll)option.scrollIntoView({block:'nearest'})
     }
-    function choose(index){
+    function choose(index,trusted){
       const changed=select.selectedIndex!==index
       closePicker()
       if(changed){
+        if(select.dataset.startup){
+          if(trusted)requestStartup(select.dataset.startup,select.options[index].value)
+          return
+        }
         select.selectedIndex=index
         select.dispatchEvent(new Event('change',{bubbles:true}))
       }
@@ -106,7 +111,7 @@
       e.stopPropagation()
       if(e.key==='Tab'){closePicker(true);return}
       e.preventDefault()
-      if(e.key==='Enter'||e.key===' ')return choose(active)
+      if(e.key==='Enter'||e.key===' ')return choose(active,e.isTrusted)
       if(e.key==='Home')return highlight(0)
       if(e.key==='End')return highlight(items.length-1)
       if(['ArrowDown','ArrowUp'].includes(e.key))return highlight((active+(e.key==='ArrowDown'?1:-1)+items.length)%items.length)
