@@ -233,8 +233,7 @@
       const left=edge>70&&edge<innerWidth*.52&&innerWidth-edge>390?Math.ceil(edge):0
       const bar=document.querySelector('[data-app-shell-titlebar-content],[data-app-shell-titlebar]')
       const top=Math.round(Math.max(0,Math.min(78,bar?.getBoundingClientRect().bottom || 40)))
-      const c=getComputedStyle(entry||document.body).color.match(/[\d.]+/g)?.map(Number)
-      const dark=prefs.theme==='dark'||prefs.theme==='auto'&&!!c&&c[0]+c[1]+c[2]>495
+      const dark=prefs.theme==='dark'||prefs.theme==='auto'&&codexDark()
       shell.toggleAttribute('system',prefs.font==='system')
       const pos=[left,top,dark].join(':')
       if(pos!==prev){
@@ -294,9 +293,14 @@
     const base=seed||nav.querySelector(selector)||nav.querySelector('button, a')
     if(!base || nav.querySelector('[data-powertools-entry],#pt-entry'))return
     entry=document.createElement('button')
-    entry.type='button';entry.className=base.className;entry.dataset.powertoolsEntry='true'
+    entry.type='button';entry.dataset.powertoolsEntry='true'
+    // Use the native row as a placement anchor only. Its current hover or
+    // selection classes are a snapshot and won't clear on this button.
+    entry.className='sidebar-item relative shrink-0 overflow-hidden py-row-y text-default '+
+      'hover:bg-secondary-ghost-hover aria-[current=page]:bg-secondary-ghost-hover '+
+      'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]'
     entry.setAttribute('aria-label','PowerTools');entry.title='PowerTools'
-    entry.style.cssText='display:flex;align-items:center;gap:9px;padding-inline:9px;width:100%;height:var(--nav-item-height,32px);font:500 14px/20px "PowerTools Inter","PingFang SC","PowerTools Noto SC","Noto Sans SC",sans-serif;font-synthesis:none;color:inherit;text-align:left;border-radius:10px;cursor:pointer;-webkit-app-region:no-drag'
+    entry.style.cssText='display:flex;align-items:center;gap:9px;padding-inline:9px;width:100%;height:var(--nav-item-height,32px);font:500 14px/20px "PowerTools Inter","PingFang SC","PowerTools Noto SC","Noto Sans SC",sans-serif;font-synthesis:none;text-align:left;border-radius:10px;cursor:pointer;-webkit-app-region:no-drag'
     entry.innerHTML=ico('sliders-horizontal')+'<span>PowerTools</span>'
     entry.querySelector('svg').style.cssText='width:17px;height:17px;flex:none'
     entry.onclick=e=>{e.preventDefault();e.stopPropagation();openDashboard()}

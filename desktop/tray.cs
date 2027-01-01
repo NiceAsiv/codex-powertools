@@ -726,6 +726,7 @@ sealed class PowerTools : ApplicationContext {
             else if (decision.Reason == "quit-focus") Status("等待 Codex 处于前台");
             else if (decision.Reason == "waiting-desktop-ui") Status("等待 Codex 界面就绪");
             else if (decision.Reason == "quit-settle") Status("正在检查新窗口");
+            else if (decision.Reason == "click-activation" && WatchNew) Status("需重新打开 Codex");
             else if (decision.Reason == "quit-unconfirmed" || decision.Reason == "quit-manual" ||
                      decision.Reason == "instance-retry-limit") Status("等待手动重开");
             else if (lstatus == "resident-kept" && hasPlainClient && !instances[0].HasVisibleWindow) Status("已保留后台进程");
@@ -871,6 +872,7 @@ static class SupervisorSelfTest {
 
     public static void RunAll() {
         TestStartup();
+        TestExitRecheck();
         TestCommandLineClassifier();
         TestEndpointChecks();
         TestPolicyDecisionMatrix();
@@ -975,6 +977,16 @@ static class SupervisorSelfTest {
         Assert(CommandLineClassifier.Classify(exe, "\"" + exe + "\" " + upd, out mode) == ClientKind.Plain && mode == "store-update", "store-update");
         Assert(CommandLineClassifier.Classify(exe, "\"" + exe + "\" " + CommandLineClassifier.PtFlags + " " + upd, out mode) == ClientKind.Enhanced && mode == "enhanced-update", "enhanced-update");
         Assert(CommandLineClassifier.Classify(exe, "\"" + exe + "\" --type=renderer", out mode) == ClientKind.Ignore, "renderer child");
+        string click = "\"" + exe + "\" type=click&tag=12345678901234567890";
+        Assert(CommandLineClassifier.Classify(exe, click, out mode) == ClientKind.Other && mode == "click-activation", "click launch retained");
+        Assert(CommandLineClassifier.Classify(exe, click + "&extra=1", out mode) == ClientKind.Other &&
+            mode == "unknown-arguments", "never strip extra activation parameters");
+        var now = DateTime.UtcNow;
+        var clicked = MakePlain(101, now);
+        clicked.Kind = ClientKind.Other;
+        clicked.Mode = "click-activation";
+        Assert(TakeoverPolicy.Decide(BaseSnap(10000, now, clicked), new SupervisorState()).Reason == "click-activation"
+            && !TakeoverPolicy.CanRequestQuit(clicked, now), "do not close a click activation");
         Assert(CommandLineClassifier.Classify(exe, "\"" + exe + "\" --user-data-dir=\"C:\\path --type=main\"", out mode) == ClientKind.Other && mode == "custom-profile", "quoted --type in user-data-dir");
         Assert(CommandLineClassifier.Classify(exe, "\"" + exe + "\" --remote-debugging-port=9229", out mode) == ClientKind.Other && mode == "other-debug", "foreign debug");
         // Store upgrade version change still matches same package family.
@@ -1194,13 +1206,18 @@ static class SupervisorSelfTest {
         public bool RequestedTerminateAccess;
         public Action<long> OnSleepTick;
         public Action OnSessionScan;
+        public Func<bool> OnEnumerate;
 
         public long MonoNowMs() { return NowMs; }
         public DateTime UtcNow() { return NowUtc; }
         public int CurrentSessionId() { return 1; }
         public StoreAppInfo ResolveStoreApp() { return new StoreAppInfo { AppId = Win32Native.CodexAppId, ExePath = @"C:\WindowsApps\OpenAI.Codex_1__2p2nqsd0c76g0\app\ChatGPT.exe", ExeName = "ChatGPT", Version = "1" }; }
         public string ResolveNodeRuntime(StoreAppInfo app) { return "mock-node.exe"; }
-        public bool TryEnumerateInstances(StoreAppInfo app, out List<ClientInstance> list) { list = new List<ClientInstance>(LiveInstances); return true; }
+        public bool TryEnumerateInstances(StoreAppInfo app, out List<ClientInstance> list) {
+            bool ok = OnEnumerate == null || OnEnumerate();
+            list = new List<ClientInstance>(LiveInstances);
+            return ok;
+        }
         public VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey key, out string st) { st = "verified"; return new VerifiedEndpoint(key, 43210, "mock"); }
         public string InspectSessionActivity() {
             if (OnSessionScan != null) OnSessionScan();
@@ -1225,9 +1242,9 @@ static class SupervisorSelfTest {
         }
         public Process StartNodeRenderer(string nodeExe, VerifiedEndpoint endpoint, string runId) { NodeStarts++; return Process.GetCurrentProcess(); }
         public bool IsEnabled() { return true; }
-        public bool AllowColdForce = true, Paused;
+        public bool AllowColdForce = true, Paused, Watch = true;
         public bool IsPaused() { return Paused; }
-        public bool IsWatchEnabled() { return true; }
+        public bool IsWatchEnabled() { return Watch; }
         public bool IsColdForceEnabled() { return AllowColdForce; }
         public bool IsLoginConflictEnabled() { return false; }
         public void Sleep(int ms) {
@@ -1318,6 +1335,55 @@ static class SupervisorSelfTest {
             host.LiveInstances.Clear();
             Assert(TakeoverPolicy.Decide(snap, st).Reason == "app-not-running", "one use only");
             Assert(host.QuitRequests == 0 && host.Held.CloseRequests == 0 && !host.Held.Terminated, "passive only");
+        }
+    }
+
+    static void TestExitRecheck() {
+        foreach (string scenario in new[] { "unknown", "hidden", "visible", "enhanced", "persistent", "unreadable", "pause", "disabled" }) {
+            var host = new MockHost { AllowColdForce = false };
+            var target = MakePlain(502, host.NowUtc.AddSeconds(-2));
+            target.QuitTarget = new QuitFocus(target.MainWindow, target.MainWindow, 42);
+            host.LiveInstances.Add(target);
+            host.Held = new MockHeld { Pid = target.Key.Pid, BirthFileTime = target.Key.BirthFileTime };
+            host.OnSleepTick = delegate(long ms) {
+                if (host.QuitRequests == 1 && host.Held.Alive) {
+                    host.Held.Alive = false;
+                    host.LiveInstances.Clear();
+                }
+            };
+            // The first snapshot after a normal quit is empty. The next one
+            // may fail or still contain a short-lived background process.
+            int probes = 0;
+            host.OnEnumerate = delegate {
+                if (host.Held.Alive || host.Activations > 0) return true;
+                probes++;
+                if (probes == 2) {
+                    if (scenario == "pause") host.Paused = true;
+                    if (scenario == "disabled") host.Watch = false;
+                    if (scenario == "unknown") return false;
+                    if (scenario == "hidden" || scenario == "visible" || scenario == "persistent" || scenario == "enhanced") {
+                        var other = MakePlain(503, host.NowUtc);
+                        if (scenario == "enhanced") other.Kind = ClientKind.Enhanced;
+                        other.HasVisibleWindow = scenario == "visible";
+                        if (!other.HasVisibleWindow) other.MainWindow = IntPtr.Zero;
+                        host.LiveInstances.Add(other);
+                    }
+                }
+                if (probes == 3 && scenario == "hidden") host.LiveInstances.Clear();
+                return probes == 1 || scenario != "unreadable";
+            };
+            var worker = new TakeoverExecutor(host);
+            var result = worker.ExecuteTakeover(target, false, false, "ccddeeffaabb");
+            bool recover = scenario == "unknown" || scenario == "hidden";
+            string expected = recover ? "attached" : scenario == "unreadable" ? "probe-unknown" :
+                scenario == "pause" || scenario == "disabled" ? "cancelled" : "competing-client";
+            Assert(result.Outcome == expected && result.Succeeded == recover, "exit recheck " + scenario + ": " + result.Outcome);
+            Assert(host.Activations == (recover ? 1 : 0) && host.NodeStarts == host.Activations &&
+                host.QuitRequests == 1 && !host.RequestedTerminateAccess && !host.Held.Terminated, "one quit only " + scenario);
+            Assert(!recover || probes >= 4, "repeat both empty checks after " + scenario);
+            if (scenario == "visible" || scenario == "enhanced")
+                Assert(probes == 2, "preserve competing client immediately " + scenario);
+            Assert(host.NowMs - 10000 < 2800, "bounded exit checks " + scenario);
         }
     }
 

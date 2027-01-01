@@ -4,20 +4,22 @@ import {fileURLToPath} from 'node:url'
 import {runInNewContext} from 'node:vm'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
+import {testLiveSpeed} from './test-live-speed.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 
 // The first poll containing an updated usage record must already include its
 // breakdown. Logging unrelated events or closing the pane should cost no work.
 const native=fs.readFileSync('native.mjs','utf8')
 const part=native.slice(native.indexOf('let lastId,'),native.indexOf('async function tick('))
-let count=0,bytes=1,used=20,reply
+let count=0,bytes=1,used=20,reply,historyActive,contextActive
 const probe={id:'demo',contextOpen:false}
 const refresh=runInNewContext(part+'\nrefresh',{
   process:{argv:['--once']},tray:null,smoke:false,phase:'',managed:false,detection:{busy:false},lastTargets:1,
   trace:()=>{},host:{sync:()=>{}},deliver:()=>{},locate:()=>true,
   fs:{writeFileSync:()=>{},statSync:()=>({mtimeMs:1,size:bytes})},path:{join:()=>''},
   stats:()=>({usage:{total_tokens:used}}),
-  backend:{inspect:async()=>{count++;return {result:{total:used}}}}
+  history:{setActive:value=>{historyActive=value}},
+  backend:{setActive:value=>{contextActive=value},inspect:async()=>{count++;return {result:{total:used}}}}
 })
 const poll=async()=>{
   reply=null
@@ -30,17 +32,26 @@ const poll=async()=>{
   })
 }
 await poll();assert.equal(count,0)
+assert.deepEqual([contextActive,historyActive],[false,false])
 probe.contextOpen=probe.need=true
 await poll();assert.equal(count,1);assert.equal(reply[3].total,20)
+assert.equal(contextActive,true)
 probe.need=false
 used=25;bytes++;await poll()
 assert.equal(count,2);assert.equal(reply[3].total,reply[2].usage.total_tokens)
 bytes++;await poll();assert.equal(count,2)
 probe.contextOpen=false;bytes++;used=30;await poll();assert.equal(count,2)
+probe.historyOpen=true;await poll()
+assert.deepEqual([contextActive,historyActive],[false,true])
+probe.contextOpen=probe.hidden=true;await poll()
+assert.deepEqual([contextActive,historyActive],[false,false])
+probe.hidden=false;probe.paused=true;await poll()
+assert.deepEqual([contextActive,historyActive],[false,false])
 console.log('OK: synchronized context delivery, no idle or closed-panel classification')
 
 const browser=await chromium.launch({channel:'chrome',headless:true,chromiumSandbox:true})
 try{
+  await testLiveSpeed(browser)
   for(const [width,height,lang] of [[1050,980,'zh-CN'],[710,735,'zh-CN'],[430,590,'en-US'],[320,440,'zh-CN']]){
     const page=await browser.newPage({offline:true,viewport:{width,height},deviceScaleFactor:1.5})
     const errors=[]

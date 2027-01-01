@@ -1,6 +1,28 @@
 let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
   const visible=el=>el?.isConnected&&el.getClientRects().length>0
   const first=selector=>[...document.querySelectorAll(selector)].find(visible)
+  function codexDark(){
+    // Local button colors change with hover, selection and accent. Read the
+    // app's resolved theme even when it differs from the Windows preference.
+    const root=document.documentElement
+    for(const node of [root,document.body]){
+      const mode=node?.dataset.theme
+      if(mode==='dark'||mode==='light')return mode==='dark'
+      if(node?.classList.contains('dark'))return true
+      if(node?.classList.contains('light'))return false
+    }
+    const css=getComputedStyle(document.body||root)
+    const scheme=css.colorScheme.replace(/\bonly\b/,'').trim()
+    if(scheme==='dark'||scheme==='light')return scheme==='dark'
+    // Older shells may only expose a foreground color. Only RGB uses byte
+    // channels; OKLab and OKLCH put lightness in the first component.
+    const color=css.color
+    const rgb=color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+    if(rgb)return Number(rgb[1])+Number(rgb[2])+Number(rgb[3])>495
+    const lightness=color.match(/^okl(?:ab|ch)\(([\d.]+)(%?)/)
+    if(lightness)return Number(lightness[1])>(lightness[2]?65:0.65)
+    return matchMedia('(prefers-color-scheme: dark)').matches
+  }
   function readPage(){
     const root=first('[data-codex-composer-root][data-composer-placement="thread"]') || first('[data-codex-composer-root]')
     const selectedRow=first('[data-app-action-sidebar-thread-active=true]')
@@ -21,6 +43,7 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     ensureEntry()
     const current=readPage()
     if(current!==selected){
+      stopLive(false)
       const preloading=!selected&&!report&&reportId
       if(selected)modal?.close()
       changeHistoryScope()
@@ -67,6 +90,9 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       const used=stats.usage.total_tokens,w=stats.window
       if(!num(used)||!num(w)||w===0)return false
       const before=detail,open=contextOpen()
+      // Only the completed body series is authoritative. A usage record
+      // alone can arrive before task_complete, even in the same append.
+      if(live&&(stats.lastTurnEnd>=live.wall||stats.body?.series.at(-1)?.t>=live.wall))stopLive(false)
       const compatible=data?.w===w&&before.speed?.compact===stats.compact&&before.speed?.model===stats.model
       const same=compatible&&data.used===used&&before.speed.steps===stats.steps
       data={key:revision,used,w,p:used/w*100,last:stats.usage}
@@ -102,7 +128,16 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
     if(bootObserver&&entry?.isConnected&&anchor?.isConnected)stopBootWatch()
   }
   const interval=setInterval(()=>{if(!document.hidden)syncShell()},650)
+  // One observer for both surfaces, including pages without a composer.
+  const themeObserver=new MutationObserver(()=>{
+    positionDashboard()
+    for(const view of views)view.size()
+  })
+  const themeAttrs={attributeFilter:['class','data-theme','style']}
+  themeObserver.observe(document.documentElement,themeAttrs)
+  if(document.body)themeObserver.observe(document.body,themeAttrs)
   sync()
+  watchLive()
   if(!entry?.isConnected||!anchor?.isConnected){
     const targets='[data-sidebar-nav-list],[data-sidebar-destination],[data-sidebar-nav-list] button,[data-sidebar-nav-list] a,[data-composer-navigation-target="reasoning"],[data-composer-footer-responsive],[data-composer-footer-responsive] button'
     bootObserver=new MutationObserver(records=>{
@@ -133,17 +168,18 @@ let data=null,detail={},anchor,unmount,modelElement,selected='',want=false
       if(modal&&editing)return false
       return {selected,data,detail,report,releaseInfo,updateCommand,open:!!modal,tab,group,settings:settingsState()}
     },
-    version:'__PT_VERSION__',uiRevision:23,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,receiveStartup,paintStartup,
+    version:'__PT_VERSION__',uiRevision:29,receive,history:receiveHistory,pricing:receivePricing,updates:receiveUpdate,detection:receiveDetection,receiveStartup,paintStartup,
     probe(){
       syncShell()
       if(prefs.enabled&&!document.hidden&&Date.now()>=nextPricingCheck)requestPricing()
       const reading=contextOpen()
       return {id:selected,report:decoding===reportId?0:reportId,known:report?.version,price:priceId,paused:!prefs.enabled,revision:data?.key,need:want&&reading,contextOpen:reading,
         locale,startup:startupProbe(),detect:detectionProbe(),updates:updateProbe(),footerLimit:prefs.footer?official.limit:0,
+        historyOpen:!!modal?.open&&!['settings','prices'].includes(tab),
         hidden:document.hidden,sidebar:!!visible(entry),composer:!!(visible(anchor)||first('[data-powertools-line]'))}
     },
     dispose(){
-      stopBootWatch()
+      disposeLive();stopBootWatch();themeObserver.disconnect()
       clearDetection();clearInterval(interval);modal?.close();entry?.remove();unmount?.();anchor?.remove();removeExtras()
       for(const f of faces)document.fonts.delete(f)
     }

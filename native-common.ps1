@@ -40,6 +40,7 @@ function Get-PTLaunchKind($app,$line,[switch]$Describe){
  if($Describe){
    if(!$tail){return 'no-args'}
    if($tail -eq $ptFlags){return 'managed'}
+   if($tail -cmatch '\Atype=click&tag=[0-9]{1,20}\z'){return 'click-activation'}
    if($tail -match '(?:^|\s)--user-data-dir(?:=|\s)'){return 'custom-profile'}
    if($tail -match '(?:^|\s)--remote-debugging-'){return 'other-debug'}
    if($tail -match '(?:^|\s)--codex-update-attempt'){return 'other-update'}

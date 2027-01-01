@@ -130,8 +130,7 @@ function mount({container,model}){
     function size(){
       if(!footer||!host.isConnected)return
       const width=footer.getBoundingClientRect().width
-      const rgb=getComputedStyle(footer).color.match(/[\d.]+/g)?.slice(0,3).map(Number)
-      host.toggleAttribute('dark',!!rgb&&rgb[0]+rgb[1]+rgb[2]>495)
+      host.toggleAttribute('dark',codexDark())
       const signature=[width,model?.offsetWidth,context.hidden,speed.hidden,host.hidden,
         context.textContent.length,speed.textContent.length,prefs.style,prefs.iconsOnly,allowance.hidden,allowance.childElementCount,devicePixelRatio].join(':')
       if(signature===measured&&(!separate||separate.isConnected)){later();return}
@@ -190,8 +189,20 @@ function mount({container,model}){
       arc.setAttribute('stroke-dasharray',remaining+' 100')
       arc.setAttribute('stroke',remaining>=50?'#31966b':remaining>=20?'#cc8b24':'#df5b56')
     }
+    function paintSpeed(){
+      const approx=num(liveRate)
+      const s=approx?liveRate:detail.speed?.body?.series.at(-1)?.speed
+      const label=approx?tx('正文速度估算'):tx('最近正文速度')
+      speed.toggleAttribute('data-estimated',approx)
+      speed.querySelector('span').innerHTML=(approx?'≈':'')+dec(s)+'<span class="unit"> tok/s</span>'
+      speed.setAttribute('aria-label',tx('会话统计')+' · '+(num(s)?label+' '+dec(s)+' tok/s':tx('暂无可靠的正文样本')))
+    }
+    function refreshSpeed(){
+      if(!data)return display()
+      paintSpeed();size()
+    }
     function chips(){
-      const p=data?.p, s=detail.speed?.body?.series.at(-1)?.speed
+      const p=data?.p
       const ring=Ring({percent:p})
       ring.style.transform='rotate(-90deg)'
       context.querySelector('svg')?.remove()
@@ -213,9 +224,8 @@ function mount({container,model}){
       allowance.setAttribute('aria-label',allowance.title||tx('剩余额度'))
       allowance.replaceChildren(...windows.map(w=>Ring({percent:100-w.used})))
       context.querySelector('span').textContent=pct(p)
-      speed.querySelector('span').innerHTML=dec(s)+'<span class="unit"> tok/s</span>'
+      paintSpeed()
       context.setAttribute('aria-label',`${tx('上下文窗口，已使用')} `+pct(p))
-      speed.setAttribute('aria-label',tx('会话统计')+' · '+(num(s)?tx('最近正文速度')+' '+dec(s)+' tok/s':tx('暂无可靠的正文样本')))
     }
     let lastMarkup
     function render(keep=false){
@@ -314,10 +324,8 @@ function mount({container,model}){
     document.fonts.ready.then(()=>{if(!signal.aborted){measured='';size()}})
     const panelObserver=new ResizeObserver(later)
     panelObserver.observe(body)
-    const theme=new MutationObserver(size)
-    theme.observe(document.documentElement,{attributes:true,attributeFilter:['class','data-theme','style']})
     function display(){
-      context.hidden=!prefs.context
+      context.hidden=!prefs.context||!data
       speed.hidden=!prefs.speed
       chips()
       panel.querySelector('.chat-tools').hidden=!prefs.popoverTools
@@ -327,12 +335,12 @@ function mount({container,model}){
       }
       panel.querySelector('[data-outline]').hidden=!prefs.outline
       for(const el of panel.querySelectorAll('[data-id],[data-resume]'))el.hidden=!prefs.session
-      host.hidden=!prefs.enabled||!data||(!prefs.context&&!prefs.speed&&allowance.hidden)
+      host.hidden=!prefs.enabled||(!data&&!num(liveRate))||(context.hidden&&speed.hidden&&allowance.hidden)
       if(host.hidden||buttons[active]?.hidden)close()
       size()
       if(active>=0)render(true)
     }
-    const view={close,display,showingContext:()=>active===0&&outline.hidden,showing:()=>active!==-1}
+    const view={close,display,size,refreshSpeed,showingContext:()=>active===0&&outline.hidden,showing:()=>active!==-1}
     views.add(view)
     display()
     return ()=>{
@@ -340,7 +348,7 @@ function mount({container,model}){
       clearHalo()
       clearTimeout(quotaTimer)
       controller.abort()
-      resizer.disconnect();panelObserver.disconnect();theme.disconnect()
+      resizer.disconnect();panelObserver.disconnect()
       cancelAnimationFrame(moveFrame);close();host.remove();separate?.remove()
     }
   }

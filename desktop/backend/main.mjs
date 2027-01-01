@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { billing,priceSetting,requestMs,sessionLines } from './session-lines.mjs'
+import { billing,measureReply,priceSetting,requestMs,sessionStats } from './session-lines.mjs'
 
 const root=path.resolve(process.env.CODEX_HOME || path.join(os.homedir(),'.codex'),'sessions')
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
@@ -43,18 +43,6 @@ function addRoundUsage(round,model,u,limit,p,setting){
   part.cached+=cached;part.written+=written
   part.w30+=w30;part.w12+=w12
 }
-// A completed text item and the immediately following usage record must
-// describe one response. Reject replayed (often 0–1 ms) and ambiguous spans.
-function measureReply(item,usage,cache,model,t){
-  if(!item.final||item.begin==null||item.end==null||item.tokens<32)return
-  const ms=item.end-item.begin
-  if(!requestMs(ms,item.tokens)||t<item.end||t-item.end>1000)return
-  const reasoning=usage.reasoning_output_tokens??usage.output_tokens_details?.reasoning_tokens??0
-  if(!Number.isSafeInteger(usage.output_tokens)||!Number.isSafeInteger(reasoning)||reasoning<0||
-      item.tokens>usage.output_tokens-reasoning)return
-  return {speed:item.tokens*1000/ms,tokens:item.tokens,ms,cache,t:item.end,
-    model:typeof model==='string'?model.slice(0,96):''}
-}
 function replyStats(replies){
   let tokens=0,ms=0
   for(const r of replies){tokens+=r.tokens;ms+=r.ms}
@@ -63,10 +51,13 @@ function replyStats(replies){
     p95:count>=20?rates[Math.ceil(count*.95)-1]:null,series:replies.slice(-14)}
 }
 export function stats(file,footerLimit=0){
+  return sessionStats(file,footerLimit,createStats)
+}
+function createStats(footerLimit){
   const seen=new Set(), running=new Set(), series=[]
   const replies=[],outcomes=new Set(),issues=new Map()
   let toolFailures=0,toolSuccesses=0,completedTurns=0,failedTurns=0,cancelledTurns=0,turnErrors=0,rejectedTimings=0
-  let turn,item,matched,mixed=false
+  let turn,item,matched,lastTurnEnd,mixed=false
   const rounds=[]
   let round,setting,turnModel
   let calls=0,errors=0,retries=0,steps=0,turns=0,compact=0,tools=0,elapsed=0,out=0,peak=null
@@ -74,21 +65,21 @@ export function stats(file,footerLimit=0){
   let total=0,output=0,thought=0
   function toolTime(t){return tools+(busy?Math.max(0,t-busy):0)}
   function finish(t){tools=toolTime(t);running.clear();busy=0}
-  for(const x of sessionLines(file)){
+  function add(x){
     let p=x.payload||{}
     const t=Date.parse(x.timestamp)
     if(x.type==='event_msg'&&p.type==='thread_settings_applied'){
       setting=priceSetting(p)
       turnModel=setting?.model
-      continue
+      return
     }
     if(x.type==='turn_context'){
       turnModel=p.model
       if(p.service_tier!=null)setting=priceSetting(p)
-      continue
+      return
     }
-    if(x.type==='compacted'){compact++;item=matched=null;mixed=true;continue}
-    if(!Number.isFinite(t)) continue
+    if(x.type==='compacted'){compact++;item=matched=null;mixed=true;return}
+    if(!Number.isFinite(t)) return
     if(x.type==='response_item'){
       if(p.type?.endsWith('_call')){mixed=true;matched=null}
       if(['function_call','custom_tool_call','web_search_call','local_shell_call','image_generation_call'].includes(p.type)) calls++
@@ -99,6 +90,7 @@ export function stats(file,footerLimit=0){
       if(p.type?.endsWith('call_output') && running.delete(p.call_id) && !running.size) finish(t)
     }
     if(x.type==='event_msg'){
+      if(p.type==='context_compacted'){item=matched=null;mixed=true;return}
       if(p.quota)quota=p.quota
       if(p.model_context_window>0) window=p.model_context_window
       if(p.type==='token_count' && p.latest?.total_tokens>0){
@@ -107,11 +99,11 @@ export function stats(file,footerLimit=0){
       }
       const resultId=p.outcomeId&&(p.tool?'tool-':'turn-')+p.outcomeId
       if(p.tool){
-        if(resultId&&outcomes.has(resultId))continue
+        if(resultId&&outcomes.has(resultId))return
         if(resultId)outcomes.add(resultId)
         if(p.tool==='failed')toolFailures++
         else toolSuccesses++
-        continue
+        return
       }
       if(p.issue){
         const {kind,id,turnOnly}=p.issue
@@ -145,7 +137,8 @@ export function stats(file,footerLimit=0){
           else if(p.outcome==='failed')failedTurns++
           else cancelledTurns++
         }
-        if(turn&&p.turn&&turn!==p.turn)continue
+        if(turn&&p.turn&&turn!==p.turn)return
+        if(!duplicate)lastTurnEnd=t
         finish(t);start=0
         if(p.outcome==='completed'&&!duplicate){
           ttft=p.time_to_first_token_ms
@@ -154,13 +147,14 @@ export function stats(file,footerLimit=0){
           if(matched&&turn===p.turn&&t>=matched.t)replies.push(matched)
           if(round&&(!p.turn||turn===p.turn)){
             round.duration=p.duration??Math.max(0,t-round.start)
+            if(rounds.length===250)rounds.shift()
             rounds.push(round)
           }
         }
         round=turn=item=matched=null;mixed=false
       }
     }
-    if(!p.usage||(p.response_id&&seen.has(p.response_id))) continue
+    if(!p.usage||(p.response_id&&seen.has(p.response_id))) return
     if(p.response_id)seen.add(p.response_id)
     model=p.model||model;last=usage=p.usage;steps++
     // A restored thread can rewind its cumulative counter. Keep the same
@@ -185,22 +179,30 @@ export function stats(file,footerLimit=0){
     const cache=last.input_tokens>0&&Number.isSafeInteger(cached)&&cached>=0&&cached<=last.input_tokens?cached/last.input_tokens*100:null
     if(series.length===14)series.shift()
     series.push({speed,cache,tokens:last.output_tokens,t})
-    matched=item&&!mixed&&x.type==='token_usage_record'&&p.turn===turn&&p.response_id
-      ?measureReply(item,last,cache,p.model||turnModel,t):null
+    matched=item&&!mixed&&x.type==='token_usage_record'&&p.turn===turn&&typeof p.response_id==='string'&&p.response_id
+      ?measureReply(item,last,t):null
+    if(matched){
+      matched.cache=cache
+      const name=p.model||turnModel
+      matched.model=typeof name==='string'?name.slice(0,96):''
+    }
     item=null;mixed=false
     start=at;priorTools=toolTime(at)
   }
-  if(!last || !window) return null
-  return {window,usage,quota,rounds:rounds.slice(-250),model:typeof model==='string'?model.slice(0,96):'',last:last.total_tokens,
-    total,output,thought,
-    turns,completedTurns,failedTurns,cancelledTurns,compact,tools,elapsed,ttft,steps,calls,errors,turnErrors,retries,
-    toolSuccesses,toolFailures,rejectedTimings,avg:elapsed?out*1000/elapsed:null,peak,series,
-    body:replyStats(replies)}
+  function snapshot(){
+    if(!last || !window) return null
+    return {window,usage,quota,rounds:rounds.slice(),model:typeof model==='string'?model.slice(0,96):'',last:last.total_tokens,
+      total,output,thought,
+      turns,completedTurns,failedTurns,cancelledTurns,compact,tools,elapsed,ttft,steps,calls,errors,turnErrors,retries,
+      toolSuccesses,toolFailures,rejectedTimings,avg:elapsed?out*1000/elapsed:null,peak,series:series.slice(),
+      lastTurnEnd,body:replyStats(replies)}
+  }
+  return {add,snapshot}
 }
 
 // Tokenizer weights live in a disposable worker, only on context popover requests.
 export default function createBackend(){
-  let worker,expiry,next=0
+  let worker,expiry,next=0,active=false
   const jobs=new Map()
   function stop(target){
     if(target!==worker || !worker)return
@@ -210,24 +212,36 @@ export default function createBackend(){
     jobs.clear()
     void old.terminate()
   }
+  function schedule(target){
+    clearTimeout(expiry)
+    expiry=setTimeout(()=>stop(target),active||jobs.size?45000:8000).unref()
+  }
   function analyze(file){
     if(!worker) {
       const target=worker=new Worker(new URL('./classify.mjs',import.meta.url),{execArgv:[]})
-      target.on('message',({key,value})=>{ jobs.get(key)?.(value);jobs.delete(key) })
+      target.on('message',({key,value})=>{
+        if(target!==worker)return
+        jobs.get(key)?.(value);jobs.delete(key)
+        if(!jobs.size)schedule(target)
+      })
       target.on('error',()=>stop(target))
       target.on('exit',()=>stop(target))
     }
-    clearTimeout(expiry)
     const target=worker
-    expiry=setTimeout(()=>stop(target),45000)
-    expiry.unref()
     return new Promise(resolve=>{
       const key=++next
       jobs.set(key,resolve)
+      schedule(target)
       target.postMessage({key,file})
     })
   }
   return {
+    setActive(value){
+      if(active===value)return
+      active=value
+      if(worker&&!jobs.size)schedule(worker)
+    },
+    close(){stop(worker)},
     async inspect({id,day,kind}={}){
       try{
         const file=locate(id,day)

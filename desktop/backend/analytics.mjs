@@ -7,7 +7,7 @@ import {parentPort,Worker,workerData} from 'node:worker_threads'
 import {gzipSync,gunzipSync} from 'node:zlib'
 import {pipeline} from 'node:stream/promises'
 import {isDeepStrictEqual} from 'node:util'
-import {billing,completeLines,eventOutcome,legacyKey,matchesLegacy,priceSetting,quota,requestMs,splitLines} from './session-lines.mjs'
+import {billing,completeLines,eventOutcome,legacyKey,matchesLegacy,measureReply,priceSetting,quota,replyItem,requestMs,splitLines,validTurn} from './session-lines.mjs'
 
 const count=n=>Number.isSafeInteger(n)&&n>=0?n:null
 const cleanModel=s=>typeof s==='string'&&/^[\w.:-]{1,90}$/.test(s)?s:'未知模型'
@@ -62,9 +62,21 @@ function migrateSource(file,c){
   }
   return c.cli?'cli':'desktop'
 }
+// Only one candidate per turn. A row index survives a cache save between
+// item_completed, token_usage_record and the terminal event.
+function blockReply(c){
+  if(c.reply)c.reply={mixed:true}
+}
+function matchReply(c,p,t,index){
+  const r=c.reply
+  if(!r)return
+  const sample=r.item&&!r.mixed&&typeof p.response_id==='string'&&p.response_id&&validTurn(p.turn_id)&&hash(p.turn_id)===c.activeTurn
+    ?measureReply(r.item,p.usage,t):null
+  c.reply=sample?{index,tokens:sample.tokens,ms:sample.ms}:{}
+}
 function project(c,x){
   const t=Date.parse(x.timestamp),p=x.payload
-  if(x.type==='compacted'||x.type==='event_msg'&&p?.type==='context_compacted'){c.prior.clear();return}
+  if(x.type==='compacted'||x.type==='event_msg'&&p?.type==='context_compacted'){blockReply(c);c.prior.clear();return}
   if(!p||!Number.isFinite(t))return
   if(x.type==='session_meta'){
     if(typeof p.cwd==='string')setProject(c,p.cwd)
@@ -78,6 +90,7 @@ function project(c,x){
     return
   }
   if(x.type==='response_item'){
+    if(typeof p.type==='string'&&p.type.endsWith('_call'))blockReply(c)
     if(typeof p.call_id!=='string'||!p.call_id)return
     const call=hash(p.call_id)
     if(['function_call','custom_tool_call'].includes(p.type)){
@@ -97,13 +110,25 @@ function project(c,x){
     }
     const q=quota(p.rate_limits,t)
     if(q)c.quota=q
+    const active=c.activeTurn
     const {issue,turn,tool,id:resultId}=eventOutcome(c,p,t)
+    if(issue)blockReply(c)
+    if(c.reply&&p.type==='item_completed'&&p.item?.type==='AgentMessage'){
+      const item=replyItem(p)
+      if(c.reply.item||c.tools.size||!validTurn(p.turn_id)||hash(p.turn_id)!==active||item.begin<c.start||item.end>t)blockReply(c)
+      else c.reply={mixed:c.reply.mixed,item}
+    }
     const model=c.models.at(-1)?.model??c.model
     if(tool||turn&&turn!=='cancelled'){
       const kind=tool?'tool':'turn',key=resultId&&kind+'result-'+resultId
       if(!key||!c.seen.has(key)){
         if(key)c.seen.add(key)
         c.outcomes.push({t,model,kind,ok:(tool||turn)==='completed',id:key})
+        const r=c.reply
+        if(turn==='completed'&&r?.index!=null&&active===resultId&&validTurn(p.turn_id)){
+          const row=c.rows[r.index]?.row
+          if(row&&row.t<=t){row.bodyTokens=r.tokens;row.bodyMs=r.ms}
+        }
       }else c.metrics.duplicates++
     }
     if(issue){
@@ -121,7 +146,9 @@ function project(c,x){
     }
     if(p.type==='task_started'){
       c.start=t;c.first=null;c.tools.clear();c.pause=0
+      c.reply=validTurn(p.turn_id)?{}:null
     }else if(['task_complete','turn_aborted','turn_failed','task_failed'].includes(p.type)){
+      c.reply=null
       if(c.first&&count(p.time_to_first_token_ms)!=null)c.first.ttft=p.time_to_first_token_ms
       c.start=0;c.first=null
     }
@@ -135,18 +162,19 @@ function project(c,x){
     id=legacyKey(total,u)
   }else if(x.type==='token_usage_record'){
     u=p.usage
-    if(!u){c.metrics.malformed++;return}
+    if(!u){blockReply(c);c.metrics.malformed++;return}
     id=typeof p.response_id==='string'&&p.response_id?hash(p.response_id):null
     if(p.model)c.model=cleanModel(p.model)
   }else return
   if(id&&c.seen.has(id)){c.metrics.duplicates++;return}
   const input=count(u.input_tokens),output=count(u.output_tokens)
-  if(input===null||output===null){c.metrics.malformed++;return}
+  if(input===null||output===null){blockReply(c);c.metrics.malformed++;return}
   if(input+output===0)return
   if(id)c.seen.add(id)
   const pricing=billing(c.model,p.type==='token_count'?{service_tier:p.service_tier??p.info?.service_tier}:p,u,c.setting)
   if(x.type==='token_usage_record'){
     const old=c.rows[c.lastLegacy]
+    const legacyIndex=c.lastLegacy
     c.modern=true
     delete c.lastLegacy
     if(old&&matchesLegacy({...old.row,cumulative:c.legacyTotal,turn:c.legacyTurn},t,u,p.thread_token_usage?.total_tokens,c.activeTurn)){
@@ -157,9 +185,11 @@ function project(c,x){
       if(alert)Object.assign(row,{previousHit,alert})
       if(c.first===old.row)c.first=row
       old.row=row;old.id=id
+      matchReply(c,p,t,legacyIndex)
       c.metrics.duplicates++
       return
     }
+    matchReply(c,p,t,c.rows.length)
   }else{
     c.lastLegacy=c.rows.length;c.legacyTurn=c.activeTurn;c.legacyTotal=c.total
   }
@@ -260,7 +290,7 @@ function networkRows(c,events){
 }
 const metrics=()=>({large:0,largeRecovered:0,skipped:0,malformed:0,duplicates:0,anomalies:0,excludedTiming:0})
 function newSession(st,scope){
-  return {pricing:2,issues:2,scope,models:[],offset:0,birth:st.birthtimeMs,source:'desktop',model:'未知模型',
+  return {pricing:2,issues:2,replies:1,scope,models:[],offset:0,birth:st.birthtimeMs,source:'desktop',model:'未知模型',
     rows:[],outcomes:[],metrics:metrics(),prior:new Map(),tools:new Set(),seen:new Set(),pause:0}
 }
 function projectLine(c,line){
@@ -334,9 +364,13 @@ export function scan(dir,selected,cache=new Map(),pending=[]){
       }
       if(c.size!==st.size){
         cache.dirty=true
-        cache.readBytes=(cache.readBytes||0)+st.size-c.offset
+        // Deduplication within a file is needed only when it grows.
+        if(!c.seen){
+          c.seen=new Set()
+          for(const rows of [c.rows,c.outcomes])for(const r of rows)if(r.id)c.seen.add(r.id)
+        }
+        for(const line of completeLines(file,c,st.size,cache))projectLine(c,line)
       }
-      if(c.size!==st.size)for(const line of completeLines(file,c,st.size))projectLine(c,line)
       c.mtime=st.mtimeMs;c.size=st.size;c.ino=st.ino
       cache.set(key,c);keep.add(key)
       if(c.quota?.t>(latest?.t||0))latest=c.quota
@@ -383,15 +417,15 @@ export function readIndex(file){
   if(!file)return cache
   try{
     const packed=fs.readFileSync(file)
-    const json=gunzipSync(packed,{maxOutputLength:64*1024*1024}).toString()
-    if(json.slice(0,16)!==hash(json.slice(16)))return cache
-    for(const [key,c] of JSON.parse(json.slice(16))){
+    const data=gunzipSync(packed,{maxOutputLength:64*1024*1024})
+    if(data.toString('utf8',0,16)!==hash(data.subarray(16)))return cache
+    for(const [key,c] of JSON.parse(data.toString('utf8',16))){
       if(!Array.isArray(c.rows)||!Number.isSafeInteger(c.offset)||c.offset<0||c.offset>c.size)throw Error()
-      // Rebuild pre-tier projections once. Further scans still read only appended bytes.
-      if(c.pricing!==2||c.issues!==2||!c.metrics||!Array.isArray(c.outcomes)||!Array.isArray(c.models)||!Array.isArray(c.prior))continue
+      // Older projections lack reply timings. Rebuild once in the history worker.
+      if(c.pricing!==2||c.issues!==2||c.replies!==1||!c.metrics||!Array.isArray(c.outcomes)||!Array.isArray(c.models)||!Array.isArray(c.prior))continue
       c.prior=new Map(c.prior)
       c.tools=new Set(c.tools)
-      c.seen=new Set(c.rows.concat(c.outcomes).map(v=>v.id).filter(Boolean))
+      c.seen=undefined
       c.first=c.rows[c.first]?.row??null
       cache.set(key,c)
     }
@@ -418,22 +452,30 @@ function suffix(a,b){
   while(n<Math.min(a.length,b.length)&&isDeepStrictEqual(a.at(-1-n),b.at(-1-n)))n++
   return n
 }
-export function updateReport(next,previous,known){
-  const {at,...projected}=next
-  next.version=hash(JSON.stringify(projected))
+export function updateReport(next,previous,known,compact=false){
+  const {at,version,...projected}=next
+  const json=JSON.stringify(projected)
+  next.version=hash(json)
   if(known===next.version)return {unchanged:true,at,version:known}
-  if(!previous||previous.version!==known)return next
-  const keep=suffix(previous.rows,next.rows)
-  const keepOutcomes=suffix(previous.outcomes||[],next.outcomes||[])
-  if(!keep&&!keepOutcomes)return next
-  return {...next,base:known,keep,keepOutcomes,rows:next.rows.slice(0,next.rows.length-keep),
-    outcomes:next.outcomes?.slice(0,next.outcomes.length-keepOutcomes)}
+  if(previous&&previous.version===known){
+    const keep=suffix(previous.rows,next.rows)
+    const keepOutcomes=suffix(previous.outcomes||[],next.outcomes||[])
+    if(keep||keepOutcomes){
+      const delta={...next,base:known,keep,keepOutcomes,rows:next.rows.slice(0,next.rows.length-keep),
+        outcomes:next.outcomes?.slice(0,next.outcomes.length-keepOutcomes)}
+      return compact?packReport(delta):delta
+    }
+  }
+  // Reuse the exact serialisation used for the version instead of building
+  // a second full JSON string. Only the timestamp and version travel separately.
+  return compact?packReport(next,json):next
 }
 // Avoid delivering a multi-megabyte Runtime.evaluate script on first load.
 // Small incremental updates and no-change replies stay on the cheap JSON path.
-export function packReport(report){
+export function packReport(report,json){
   if((report.rows?.length||0)+(report.outcomes?.length||0)<1500)return report
-  return {gzip:gzipSync(JSON.stringify(report),{level:1}).toString('base64')}
+  return {gzip:gzipSync(json??JSON.stringify(report),{level:1}).toString('base64'),
+    at:report.at,version:report.version}
 }
 if(parentPort){
   const dir=path.resolve(process.env.CODEX_HOME||path.join(os.homedir(),'.codex'),'sessions')
@@ -443,28 +485,38 @@ if(parentPort){
   parentPort.on('message',({id,known})=>{
     const pending=[]
     const next=scan(dir,id,cache,pending)
-    const reply=updateReport(next,previous,known)
-    parentPort.postMessage(workerData?.compact?packReport(reply):reply)
+    parentPort.postMessage(updateReport(next,previous,known,workerData?.compact))
     previous=next
     if(indexing)return
     writeIndex(file,cache)
     if(pending.length){
       indexing=true
-      indexCompressed(pending,cache).finally(()=>{indexing=false;writeIndex(file,cache)})
-    }
+      indexCompressed(pending,cache).finally(()=>{
+        indexing=false
+        writeIndex(file,cache)
+        parentPort.postMessage(null)
+      })
+    }else parentPort.postMessage(null)
   })
 }
 
-// Scan on demand, off the status-bar path. Release the index after two minutes idle.
+// Deliver first. A separate idle marker follows the last index write, including
+// any asynchronous compressed logs. Closing the panel never interrupts that work.
 export function createHistory(cacheDir,compact=false){
-  let worker,expire,pending
+  let worker,expire,pending,active=false,idle=false
   function release(w){
     if(!w||worker!==w)return
-    worker=null;clearTimeout(expire)
+    worker=null;idle=false;clearTimeout(expire)
     pending?.(null);pending=null
     void w.terminate()
   }
-  return (id,known)=>new Promise(resolve=>{
+  function schedule(){
+    if(!worker||!idle)return
+    const w=worker
+    clearTimeout(expire)
+    expire=setTimeout(()=>release(w),active?120000:8000).unref()
+  }
+  const history=(id,known)=>new Promise(resolve=>{
     if(pending)return resolve(null)
     if(!worker){
       const w=worker=new Worker(new URL(import.meta.url),{execArgv:[],workerData:{cacheDir,compact}})
@@ -472,14 +524,23 @@ export function createHistory(cacheDir,compact=false){
       w.on('exit',()=>release(w))
       w.on('message',report=>{
         if(w!==worker)return
+        if(report===null){
+          if(!pending){idle=true;schedule()}
+          return
+        }
         pending?.(report);pending=null
-        clearTimeout(expire);expire=setTimeout(()=>release(w),120000).unref()
+        clearTimeout(expire)
       })
     }
-    clearTimeout(expire)
+    idle=false;clearTimeout(expire)
     const w=worker
     expire=setTimeout(()=>release(w),60000).unref()
     pending=resolve
     w.postMessage({id,known})
   })
+  history.setActive=value=>{
+    if(active!==value){active=value;schedule()}
+  }
+  history.close=()=>release(worker)
+  return history
 }

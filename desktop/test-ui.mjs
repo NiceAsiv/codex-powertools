@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {startupPollMs} from './dist/runtime.mjs'
+import {updateReport} from './dist/backend/analytics.mjs'
 process.chdir(fileURLToPath(new URL('.',import.meta.url)))
 assert.equal(startupPollMs(0,false,1400),180)
 assert.equal(startupPollMs(2000,true,1400),400)
@@ -29,6 +30,7 @@ try {
  assert.equal(await page.locator('[data-powertools-entry]').count(),1)
  assert.equal(await page.locator('[data-powertools-slot=model]').count(),1)
  assert.deepEqual(await page.evaluate(()=>[pt.probe().sidebar,pt.probe().composer]),[true,true])
+ assert.equal(await page.evaluate(()=>pt.probe().historyOpen),false)
  assert.equal(await page.evaluate(()=>{
    const row=document.querySelector('[data-powertools-entry]')
    row.style.display='none'
@@ -81,6 +83,7 @@ try {
    await page.locator('[data-powertools-entry]').click()
    const box=page.locator('[data-codex-powertools=dashboard]')
    await box.locator('[data-tab=settings]').click()
+   assert.equal(await page.evaluate(()=>pt.probe().historyOpen),false)
    await box.locator('[data-group=bar]').click()
    if(defaults){
      await box.locator('[data-reset=bar]').click()
@@ -165,6 +168,7 @@ try {
  const dialog=page.locator('[data-codex-powertools=dashboard]')
  await dialog.waitFor()
  await dialog.locator('.tiles').waitFor()
+ assert.equal(await page.evaluate(()=>pt.probe().historyOpen),true)
  assert.equal(await dialog.locator('.heat i').count(),336)
  assert.equal(await dialog.locator('.track').count(),3)
  assert.ok((await dialog.innerText()).includes('gpt-5.4'))
@@ -184,6 +188,7 @@ try {
  const immediate=await page.evaluate(()=>{
    const panel=()=>document.querySelector('[data-powertools-shell]').shadowRoot
    panel().querySelector('[data-close]').click()
+   if(pt.probe().historyOpen)throw Error('Closed history retained the active worker')
    const start=performance.now()
    document.querySelector('[data-powertools-entry]').click()
    const ready=!!panel().querySelector('.tiles')?.offsetHeight
@@ -191,6 +196,21 @@ try {
  })
  console.log('Cached before next task',immediate)
  assert.ok(immediate.ready)
+ // Deliver a full compressed history through the real renderer, then restore
+ // the ordinary demo report. The next incremental request needs its version.
+ const sample=await page.evaluate(()=>{holdDemo=true;return historySample()})
+ const full=updateReport({...sample,rows:sample.rows.concat(sample.rows,sample.rows)},null,null,true)
+ assert.ok(full.gzip)
+ const deliver=payload=>page.evaluate(payload=>{
+   const refresh=document.querySelector('[data-powertools-shell]').shadowRoot.querySelector('[data-refresh]')
+   if(!pt.probe().report)refresh.click()
+   pt.history(pt.probe().report,payload)
+ },payload)
+ await deliver(full)
+ await page.waitForFunction(version=>pt.probe().known===version,full.version)
+ assert.equal((await dialog.locator('.tile strong').first().innerText()).replaceAll(',',''),'2040')
+ await deliver(sample)
+ await page.evaluate(()=>{holdDemo=false})
  await dialog.locator('[data-picker=range]').click()
  const menu=dialog.locator('.pick-menu')
  await menu.waitFor()
@@ -234,6 +254,10 @@ try {
  assert.match(await dialog.locator('tbody').innerText(),/缓存清空/)
  await go('events')
  assert.equal(await dialog.locator('tbody tr').count(),40)
+ assert.deepEqual((await dialog.locator('.events th').allTextContents()).slice(3,5),['正文速度','吞吐量 / 首字'])
+ const speeds=await dialog.locator('.events tbody tr').evaluateAll(rows=>rows.map(row=>[row.cells[3].textContent,row.cells[4].textContent]))
+ assert.ok(speeds.some(([body,throughput])=>body.includes('tok/s')&&throughput.includes('tok/s')&&body!==throughput))
+ assert.ok(speeds.some(([body,throughput])=>body==='—'&&throughput.includes('tok/s')))
  await dialog.locator('[data-page="1"]').click()
  await dialog.locator('[data-find=events]').fill('Orbit')
  assert.ok((await dialog.locator('tbody').innerText()).includes('Orbit'))
@@ -519,6 +543,7 @@ try {
    source:fs.readFileSync('dist/renderer.js','utf8'), fonts:fs.readFileSync('dist/fonts.json','utf8'),
    tray:null,smoke:false,failures:0,phase:'test',lastMount:'',trace:message=>trace.push(message),
    host:{root:'.',sync:()=>null},path:{join:()=>''},lastTargets:1,managed:false,detection:{busy:false},
+   history:{setActive(){}},backend:{setActive(){}},
    process:{argv:[]},fs:{writeFileSync:(_,state)=>states.push(state)},URL,deliver:()=>{},locate:()=>null
  })
  const html=fs.readFileSync('Preview.html','utf8').split('<script>')[0]
@@ -527,7 +552,17 @@ try {
  {
   const late=await browser.newPage({offline:true})
   await late.setContent(html)
+  // Codex can highlight Plugins during the exact frame when the sidebar mounts.
+  // Use host-style classes here so the preview's own hover rule can't mask a bug.
+  await late.addStyleTag({content:String.raw`
+    aside button[data-powertools-entry]{background:transparent}
+    aside button.focus-visible\:outline-solid:focus-visible{outline-style:solid}
+    aside button.bg-secondary-ghost-hover,
+    aside button.hover\:bg-secondary-ghost-hover:hover,
+    aside button.aria-\[current\=page\]\:bg-secondary-ghost-hover[aria-current=page]{background:rgb(40,40,40)}
+  `})
   await late.evaluate(()=>{
+   document.querySelector('[data-sidebar-destination]').className='sidebar-item text-emphasis bg-secondary-ghost-hover'
    globalThis.parts=['aside','main'].map(selector=>document.querySelector(selector))
    parts.forEach(node=>node.remove())
    const schedule=window.setInterval
@@ -551,6 +586,30 @@ try {
   assert.equal(await late.locator('[data-powertools-slot]').count(),1)
   assert.equal(await late.locator('[data-powertools-entry]').count(),1)
   assert.ok(await late.evaluate(()=>pt.probe().report>0))
+  const item=late.locator('[data-powertools-entry]'),plugins=late.locator('[data-sidebar-destination]')
+  const background=()=>item.evaluate(el=>getComputedStyle(el).backgroundColor)
+  const idle='rgba(0, 0, 0, 0)',highlight='rgb(40, 40, 40)'
+  assert.equal(await plugins.getAttribute('class'),'sidebar-item text-emphasis bg-secondary-ghost-hover')
+  await plugins.evaluate(el=>el.className='sidebar-item text-default')
+  assert.equal(await background(),idle,'PowerTools must not retain the native row highlight')
+  await item.hover()
+  assert.equal(await background(),highlight)
+  await late.mouse.move(500,200)
+  assert.equal(await background(),idle)
+  await plugins.focus()
+  await late.keyboard.press('Tab')
+  assert.equal(await item.evaluate(el=>el.matches(':focus-visible')&&getComputedStyle(el).outlineStyle),'solid')
+  assert.equal(await background(),idle)
+  await late.keyboard.press('Enter')
+  assert.equal(await item.getAttribute('aria-current'),'page')
+  assert.equal(await background(),highlight)
+  await late.evaluate(()=>{document.querySelector('[data-powertools-entry]').remove();pt.probe()})
+  assert.equal(await item.count(),1)
+  assert.equal(await background(),highlight)
+  await late.keyboard.press('Escape')
+  assert.equal(await item.getAttribute('aria-current'),null)
+  assert.equal(await background(),idle)
+  assert.equal(await plugins.getAttribute('class'),'sidebar-item text-default')
   await late.close()
  }
  for(let i=0;i<3;i++){

@@ -344,7 +344,10 @@ const tabs={overview:tx('概览'),events:tx('请求事件'),errors:tx('错误事
     pageNo=Math.min(pageNo,Math.max(0,pages-1))
     if(!n)return kinds+empty(errors?tx('没有匹配的错误事件'):tx('没有匹配的请求事件'),tx('试试其他时间段或清除筛选。')+
       (errors?`<button class="pill" data-all-issues>${tx('查看全部时间并清除筛选')}</button>`:''))
-    const titles=errors?[tx('时间'),tx('模型 / 会话'),tx('错误类型'),'']:[tx('时间'),tx('模型 / 会话'),tx('结果'),tx('吞吐量 / 首字'),tx('输入'),tx('缓存读取'),tx('命中率'),tx('输出'),tx('费用')]
+    const titles=errors?[tx('时间'),tx('模型 / 会话'),tx('错误类型'),'']:[tx('时间'),tx('模型 / 会话'),tx('结果'),
+      `<span title="${tx('正文 Token ÷ 正文生成时长。缺少独立计时或未完成时显示 —。')}">${tx('正文速度')}</span>`,
+      `<span title="${tx('全部输出 Token ÷ 扣除已知工具耗时的请求间隔，含推理和等待。')}">${tx('吞吐量 / 首字')}</span>`,
+      tx('输入'),tx('缓存读取'),tx('命中率'),tx('输出'),tx('费用')]
     const total=groups?exact(n)+' '+tx('组',n)+' · '+exact(rows.length):exact(n)
     return kinds+table(titles,(groups||rows).slice(pageNo*40,pageNo*40+40).map(item=>{
       const group=groups?item:null,r=group?group.row:item
@@ -352,11 +355,12 @@ const tabs={overview:tx('概览'),events:tx('请求事件'),errors:tx('错误事
       const first=`<td>${stamp(r.t,true)}${group?.members.length>1?`<small>${tx('首次')} ${stamp(group.first,true)}</small>`:''}</td><td title="${esc(sessionLabel(s))}">${esc(modelLabel(r.model))}<small>${esc(sessionLabel(s))}</small></td>`
       const label=r.kind==='retry'?tx('重试'):r.kind?tx('错误'):r.alert?`<span class="cache-alert" title="${tx('同一会话、同一模型，3 分钟内命中率从')} ${pct(r.previousHit)} ${tx('降至')} ${pct(ratio(r.cached,r.input))}${tx('。仅作提示。')}">${esc(tx(r.alert))}</span>`:tx('已记录')
       const speed=r.ms&&r.output?dec(r.output*1000/r.ms)+' tok/s':'—'
+      const bodyRate=r.bodyMs&&r.bodyTokens?`<span title="${exact(r.bodyTokens)} Token / ${exact(r.bodyMs)} ms">${dec(r.bodyTokens*1000/r.bodyMs)} tok/s</span>`:'—'
       const cached=num(r.cached)&&r.cached<=r.input?r.cached:null
       const status=r.kind==='error'?'bad':r.kind?'caution':'good'
       const reason=tx(r.reason)
       const rest=errors?`<td><span class="${status}">${issueNames[issueKind(r)]}</span>${reason!==issueNames[issueKind(r)]?`<small>${esc(reason)}${Number.isSafeInteger(r.exit)?' · '+tx('退出码')+' '+r.exit:''}</small>`:''}${issueSummary(group)}</td><td>${button(tx('复制错误摘要'),'copy','copy="error"')}</td>`:
-        `<td class="${status}">${label}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(cached)}</td><td>${pct(ratio(cached,r.input))}</td><td>${amount(r.output)}</td><td>${costCell(r)}</td>`
+        `<td class="${status}">${label}</td><td>${bodyRate}</td><td>${speed}<small>${ms(r.ttft)}</small></td><td>${amount(r.input)}</td><td>${amount(cached)}</td><td>${pct(ratio(cached,r.input))}</td><td>${amount(r.output)}</td><td>${costCell(r)}</td>`
       return `<tr>${first}${rest}</tr>`
     }).join(''),'events')+`<div class="line pager"><small>${tx('共')} ${total} ${tx('条 ·',rows.length)} ${errors?tx('已隐藏原始错误文本'):tx('首字耗时仅在每轮第一条记录显示')}</small><div class="actions"><button class="icon" data-page="-1" aria-label="${tx('上一页')}" ${pageNo?'':'disabled'}>${ico('caret-left')}</button>${pageNo+1} / ${pages}<button class="icon" data-page="1" aria-label="${tx('下一页')}" ${pageNo+1>=pages?'disabled':''}>${ico('caret-right')}</button></div></div>`
   }
@@ -417,12 +421,13 @@ const tabs={overview:tx('概览'),events:tx('请求事件'),errors:tx('错误事
     }
     paint()
   }
-  async function unpackHistory(id,gzip){
+  async function unpackHistory(id,{gzip,at,version}){
     let decoded
     try{
       const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(gzip):Uint8Array.from(atob(gzip),v=>v.charCodeAt(0))
       const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
       decoded=await new Response(stream).json()
+      if(version){decoded.version=version;decoded.at=at}
     }catch{decoded=null}
     receiveHistory(id,decoded)
   }
@@ -430,7 +435,7 @@ const tabs={overview:tx('概览'),events:tx('请求事件'),errors:tx('错误事
   function receiveHistory(id,payload){
     if(!id||id!==reportId||reportOwner!==selected||!prefs.enabled)return
     if(payload?.gzip){
-      if(decoding!==id){decoding=id;void unpackHistory(id,payload.gzip)}
+      if(decoding!==id){decoding=id;void unpackHistory(id,payload)}
       return
     }
     decoding=0

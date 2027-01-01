@@ -22,7 +22,7 @@ section[popover] .chat-tools svg{width:13px;height:13px}
 .outline-rows button{width:100%;text-align:left;font-size:13px;line-height:19px;padding:8px;overflow-wrap:anywhere}
 .workspace{
   position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden;
-  border-left:1px solid var(--rule);pointer-events:auto;background:var(--canvas);color:var(--fg);
+  border-left:1px solid var(--rule);pointer-events:auto;background:var(--canvas);color:var(--fg);color-scheme:light;
   font:400 14px/20px var(--font);font-synthesis:none;font-variant-numeric:tabular-nums;
   container:pt / inline-size;-webkit-app-region:no-drag;--edge:clamp(18px,3.8vw,60px);--round:18px
 }

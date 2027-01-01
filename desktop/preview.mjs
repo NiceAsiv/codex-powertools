@@ -68,7 +68,8 @@ function historySample(){
     const t=now-(i%8*12+((i*17)%239)/32+Math.cos(i/19)*1.6+2)*hour
     const input=30000+(i*181)%80000,output=600+(i*173)%2600
     const s=i%23===2?4:i%13===1?3:i%9<5?0:i%9<8?1:2
-    rows.push({model,s,t,input,output,total:input+output,cached:Math.floor(input*.932),ms:output*9+i,ttft:1480+i})
+    const body=i%3===0?{bodyTokens:Math.floor(output*.73),bodyMs:output*5+i}:{}
+    rows.push({model,s,t,input,output,total:input+output,cached:Math.floor(input*.932),ms:output*9+i,ttft:1480+i,...body})
   }
   Object.assign(rows[0],{cached:0,alert:'缓存清空',previousHit:93.2})
   for(let i=1;i<=2;i++)rows.push({kind:i===1?'error':'retry',reason:i===1?'请求超时':'自动重试',s:0,t:now-10*i*hour,model:'gpt-5.4'})

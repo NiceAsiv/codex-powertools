@@ -8,6 +8,7 @@
 #   5. Real task_started written while hidden -> aborts without kill -> waits for task_complete -> retries & succeeds!
 #   6. First show of a pending fixture wakes a fresh policy check without waiting for the poll.
 #   7. Hide and restore a connected fixture without reopening the app or restarting the worker.
+#   8. Fail the second process scan after a normal quit and verify a single handoff.
 $ErrorActionPreference='Stop'
 $dist=Join-Path $PSScriptRoot 'dist'
 $dir=Join-Path ([IO.Path]::GetTempPath()) ('pt-sup-'+[guid]::NewGuid().ToString('N'))
@@ -159,10 +160,14 @@ sealed class RealWindowTestHost : ISupervisorHost {
     public int Activations;
     public int NodeStarts;
     public bool ForceAllowed = true;
+    public bool FailSecondExitProbe;
+    public int ExitProbes;
+    public int QuitRequests;
     public string RequestQuit(ClientInstance target) {
         // Simulate only delivery inside the test form. Never send desktop keys.
         if (ForceAllowed || target.ExePath != fixtureExe || target.QuitTarget == null)
             throw new InvalidOperationException("Unexpected quit request");
+        QuitRequests++;
         File.WriteAllText(Path.Combine(dir, "quit-request"), "1");
         return "sent";
     }
@@ -213,6 +218,8 @@ sealed class RealWindowTestHost : ISupervisorHost {
                 instances.Add(all[i]);
             }
         }
+        if (FailSecondExitProbe && instances.Count == 0 && Logs.Contains("exit=normal") && ++ExitProbes == 2)
+            return false;
         return true;
     }
     public VerifiedEndpoint FindVerifiedCdpPort(StoreAppInfo app, InstanceKey key, out string portStatus) {
@@ -401,6 +408,7 @@ static class SupervisorHarness {
 
             if (mode == "quit-command") {
                 host.ForceAllowed = false;
+                host.FailSecondExitProbe = name == "foreground-quit-transient-probe";
                 var blocked = exec.ExecuteTakeover(inst, false, false, "777777777770");
                 Assert(blocked.Outcome == "quit-manual" && !proc.HasExited && host.HasAnyVisibleAppWindow(proc.Id),
                     "no foreground evidence must preserve normal window");
@@ -408,7 +416,12 @@ static class SupervisorHarness {
                 var handoff = Stopwatch.StartNew();
                 var res = exec.ExecuteTakeover(inst, false, false, "777777777771");
                 Console.WriteLine("Measured fixture normal quit through simulated reattach: {0} ms", handoff.ElapsedMilliseconds);
-                Assert(res.Succeeded && proc.HasExited && host.Activations == 1 && host.NodeStarts == 1 &&
+                if (host.FailSecondExitProbe) {
+                    Assert(host.ExitProbes >= 4 && host.Logs.Exists(delegate(string line) {
+                        return line.StartsWith("event=activation-check state=unknown");
+                    }), "unknown probe must be logged and followed by two clean scans");
+                }
+                Assert(res.Succeeded && proc.HasExited && host.QuitRequests == 1 && host.Activations == 1 && host.NodeStarts == 1 &&
                     File.Exists(Path.Combine(caseDir,"quit-handled")) && host.Logs.Contains("exit=normal") &&
                     !host.Logs.Exists(delegate(string line){return line.Contains("resident-terminated") || line.Contains("event=close-request");}),
                     "quit-command normal handoff " + res.Outcome);
@@ -503,6 +516,7 @@ static class SupervisorHarness {
             RunScenario("stay-connected", "stay-connected", fixtureExe);
             RunScenario("normal-exit", "exit-normal", fixtureExe);
             RunScenario("foreground-quit-no-force", "quit-command", fixtureExe);
+            RunScenario("foreground-quit-transient-probe", "quit-command", fixtureExe);
             RunScenario("hide-to-tray-resident", "resident", fixtureExe);
             RunScenario("22-36-guardian-bootstrap", "guardian-on-close", fixtureExe);
             RunScenario("window-reopened-then-retry", "reopen-once", fixtureExe);

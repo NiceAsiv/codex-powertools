@@ -520,7 +520,9 @@ public static class CommandLineClassifier {
         if (tail.Equals(PtFlags, StringComparison.Ordinal)) { mode = "managed"; return ClientKind.Enhanced; }
         if (UpdateRe.IsMatch(tail)) { mode = "store-update"; return ClientKind.Plain; }
         if (EnhancedUpdateRe.IsMatch(tail)) { mode = "enhanced-update"; return ClientKind.Enhanced; }
-        if (Regex.IsMatch(tail, @"(?:^|\s)--user-data-dir(?:=|\s)", RegexOptions.IgnoreCase)) mode = "custom-profile";
+        // A click can carry a navigation target. Keep the window and never log the tag.
+        if (Regex.IsMatch(tail, @"\Atype=click&tag=[0-9]{1,20}\z")) mode = "click-activation";
+        else if (Regex.IsMatch(tail, @"(?:^|\s)--user-data-dir(?:=|\s)", RegexOptions.IgnoreCase)) mode = "custom-profile";
         else if (Regex.IsMatch(tail, @"(?:^|\s)--remote-debugging-", RegexOptions.IgnoreCase)) mode = "other-debug";
         else if (Regex.IsMatch(tail, @"(?:^|\s)--codex-update-attempt", RegexOptions.IgnoreCase)) mode = "other-update";
         else if (tail.IndexOf("://", StringComparison.Ordinal) >= 0) mode = "protocol";
@@ -709,7 +711,7 @@ public static class TakeoverPolicy {
         }
 
         if (inst.Kind == ClientKind.Other) {
-            return PolicyDecision.Skip("unrecognized-launch");
+            return PolicyDecision.Skip(inst.Mode == "click-activation" ? "click-activation" : "unrecognized-launch");
         }
 
         if (inst.Kind == ClientKind.Enhanced) {
@@ -1631,13 +1633,8 @@ public sealed class TakeoverExecutor {
             host.ReportStatus("startup-error");
             return new TakeoverResult { Succeeded = false, Outcome = "runtime-unavailable", CountAsFailure = true };
         }
-        List<ClientInstance> live;
-        if (!host.TryEnumerateInstances(app, out live) || live == null || live.Count != 0) {
-            host.Trace(runId, "supervisor", "blocked=competing-client reason=" + reason);
-            host.ReportStatus("cancelled");
-            return new TakeoverResult { Succeeded = false, Outcome = "competing-client" };
-        }
-        return ActivateAndAttach(app, nodeExe, runId);
+        return ActivateAndAttach(app, nodeExe, runId, reason, null,
+            delegate { return host.IsEnabled() && !host.IsPaused(); });
     }
 
     bool Permitted(bool login, bool manual) {
@@ -1870,14 +1867,6 @@ public sealed class TakeoverExecutor {
             }
         }
 
-        // Wait briefly for process table / single-instance lock cleanup before activating Store app.
-        long cleanupDeadline = host.MonoNowMs() + CleanupWaitMs;
-        while (host.MonoNowMs() < cleanupDeadline) {
-            List<ClientInstance> leftover;
-            if (host.TryEnumerateInstances(app, out leftover) && leftover.Count == 0) break;
-            host.Sleep(100);
-        }
-
         StoreAppInfo latest = host.ResolveStoreApp();
         if (latest != null && latest.AppId == app.AppId) {
             if (!string.Equals(latest.ExePath, app.ExePath, StringComparison.OrdinalIgnoreCase)) {
@@ -1889,23 +1878,50 @@ public sealed class TakeoverExecutor {
                 }
             }
         }
-        if (!Permitted(isLoginConflict, manual))
-            return new TakeoverResult { RestartCommitted = true, Outcome = "cancelled" };
-        TakeoverResult activated = ActivateAndAttach(app, nodeExe, runId);
+        string reason = manual ? "manual" : isLoginConflict ? "login-conflict" : "cold-takeover";
+        TakeoverResult activated = ActivateAndAttach(app, nodeExe, runId, reason, target.Key,
+            delegate { return Permitted(isLoginConflict, manual); });
         activated.RestartCommitted = true;
         return activated;
     }
 
-    TakeoverResult ActivateAndAttach(StoreAppInfo app, string nodeExe, string runId) {
-        if (!host.IsEnabled() || host.IsPaused()) {
-            host.ReportStatus("cancelled");
-            return new TakeoverResult { Succeeded = false, Outcome = "cancelled" };
+    // Both checks must be clear. After a verified exit, Windows can briefly
+    // expose a dying process or fail a scan while its children are exiting.
+    // Retry only the observation, never the quit or the Store activation.
+    string ActivationBlock(StoreAppInfo app, string runId, bool afterExit, InstanceKey exited, Func<bool> permitted) {
+        long started = host.MonoNowMs();
+        int clearCount = 0;
+        string previous = null;
+        while (permitted()) {
+            List<ClientInstance> live;
+            bool known = host.TryEnumerateInstances(app, out live) && live != null;
+            bool occupied = known && live.Count != 0;
+            bool competing = occupied && (live.Count > 1 || live[0].Kind == ClientKind.Enhanced ||
+                (!live[0].Key.Equals(exited) && (live[0].HasVisibleWindow || live[0].MainWindow != IntPtr.Zero)));
+            string state = !known ? "unknown" : !occupied ? "clear" : competing ? "competing" : "pending";
+            long elapsed = host.MonoNowMs() - started;
+            if (state != previous) {
+                host.Trace(runId, "supervisor", "event=activation-check state=" + state +
+                    " clients=" + (known ? live.Count.ToString() : "unknown") + " ms=" + elapsed);
+                previous = state;
+            }
+            if (!permitted()) return "cancelled";
+            clearCount = known && !occupied ? clearCount + 1 : 0;
+            if (clearCount == 2 && (!afterExit || elapsed <= CleanupWaitMs)) return null;
+            if (competing || (!afterExit && clearCount == 0) || (afterExit && elapsed >= CleanupWaitMs))
+                return occupied ? "competing-client" : "probe-unknown";
+            if (afterExit) host.Sleep((int)Math.Min(100, CleanupWaitMs - elapsed));
         }
-        List<ClientInstance> before;
-        if (!host.TryEnumerateInstances(app, out before) || before == null || before.Count != 0) {
-            host.Trace(runId, "supervisor", "blocked=competing-client");
+        return "cancelled";
+    }
+
+    TakeoverResult ActivateAndAttach(StoreAppInfo app, string nodeExe, string runId, string reason,
+                                    InstanceKey exited, Func<bool> permitted) {
+        string block = ActivationBlock(app, runId, exited != null || reason == "reopen-after-exit", exited, permitted);
+        if (block != null) {
+            host.Trace(runId, "supervisor", "blocked=" + block + " reason=" + reason);
             host.ReportStatus("cancelled");
-            return new TakeoverResult { Succeeded = false, Outcome = "competing-client" };
+            return new TakeoverResult { Succeeded = false, Outcome = block };
         }
 
         host.ClearAttachedPid();

@@ -24,6 +24,55 @@ try{
   const focused=selector=>el(selector).evaluate(e=>e.getRootNode().activeElement===e)
   await page.locator('[data-powertools-entry]').click()
   await el('[data-tab=settings]').click()
+  // Native sidebar text uses OKLab even when the root explicitly declares dark.
+  // Switch the live host without resizing, re-opening, or polling the plugin.
+  const themeCSS=await page.addStyleTag({content:`
+    [data-powertools-entry], [data-composer-footer-responsive]{color:oklab(99% .002 .003 / .8)!important}
+  `})
+  const hostTheme=(theme,scheme='normal',color='')=>page.evaluate(([theme,scheme,color])=>{
+    const html=document.documentElement
+    if(theme)html.dataset.theme=theme
+    else delete html.dataset.theme
+    html.style.colorScheme=scheme
+    document.body.style.color=color
+  },[theme,scheme,color])
+  const panelTheme=async label=>{
+    await el('[data-picker=theme]').click()
+    await dialog.getByRole('option',{name:label,exact:true}).click()
+  }
+  const checkTheme=async (dark,inline=dark)=>{
+    assert.equal(await dialog.evaluate(e=>getComputedStyle(e).backgroundColor),dark?'rgb(16, 16, 18)':'rgb(255, 255, 255)')
+    assert.equal(await dialog.evaluate(e=>getComputedStyle(e).colorScheme),dark?'dark':'light')
+    assert.equal(await page.locator('[data-powertools-inline]').evaluate(e=>e.hasAttribute('dark')),inline)
+  }
+  await hostTheme('dark','dark')
+  await el('[data-close]').click()
+  await page.locator('[data-powertools-entry]').click()
+  await checkTheme(true)
+  await el('[data-tab=settings]').click()
+  await hostTheme('dark','light')
+  await checkTheme(true)
+  await hostTheme('light','dark')
+  await checkTheme(false)
+  await panelTheme('深色')
+  await checkTheme(true,false)
+  await hostTheme('dark')
+  await panelTheme('浅色')
+  await checkTheme(false,true)
+  await panelTheme('跟随客户端')
+  await checkTheme(true)
+  await hostTheme(null,'dark')
+  await checkTheme(true)
+  await hostTheme(null,'light','white')
+  await checkTheme(false)
+  await hostTheme(null,'normal','oklab(97% .002 .003 / .8)')
+  await checkTheme(true)
+  await hostTheme(null,'normal','oklch(15% 0 0)')
+  await checkTheme(false)
+  await themeCSS.evaluate(e=>e.remove())
+  await hostTheme(null,'')
+  assert.equal((await pref()).theme,'auto')
+  console.log('OK: live host theme, explicit panel overrides, inline theme and OKLab fallback')
   await group('bar')
   assert.ok(await field('context').evaluate(e=>e.getBoundingClientRect().bottom<innerHeight))
   assert.equal(await page.evaluate(()=>pt.probe().detect),null)

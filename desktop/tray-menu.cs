@@ -46,6 +46,7 @@ namespace PanelUI {
                 case "等待 Codex 处于前台":return english?"Waiting for Codex to be active":"等待 Codex 处于前台";
                 case "等待 Codex 界面就绪":return english?"Waiting for Codex to finish loading":"等待 Codex 界面就绪";
                 case "等待手动重开":return english?"Reopen Codex to connect":"重开 Codex 后连接";
+                case "需重新打开 Codex":return english?"Reopen Codex to connect":"重新打开 Codex 以连接";
                 case "正在检查新窗口":return english?"Connecting":"正在连接";
                 case "面板未打开，请再点一次":return english?"Cannot open menu":"无法打开菜单";
                 case "操作未完成，请重试":return english?"Action failed":"操作未完成";
@@ -233,6 +234,7 @@ namespace PanelUI {
                 if(!enabled)detail=L("已暂停新连接，当前窗口仍已连接。","New connections paused. This window stays connected.");
             }
             else if(enabled&&(state=="已保留后台进程"||state=="等待手动重开"))detail=L("选择重开后，保存工作并按 Ctrl+Q。","Choose reopen, save your work and press Ctrl+Q.");
+            else if(enabled&&state=="需重新打开 Codex")detail=L("保存后按 Ctrl+Q，再从任务栏打开。","Save, quit with Ctrl+Q, then open from the taskbar.");
             else if(!enabled)title=L("自动连接已暂停","Auto-connect paused");
             else if(state=="自动重启已达上限")detail=L("本小时内不再自动重试。","No more retries this hour.");
             else if(!hasApp&&!busy)title=L("等待 Codex 启动","Waiting for Codex");

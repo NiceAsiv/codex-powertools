@@ -128,7 +128,7 @@ function reportMount(page){
 }
 async function refresh(run){
   phase='probe'
-  let page=await run('globalThis.__codexPowerTools?.version==="__PT_VERSION__" && globalThis.__codexPowerTools.uiRevision===23 ? globalThis.__codexPowerTools.probe() : null')
+  let page=await run('globalThis.__codexPowerTools?.version==="__PT_VERSION__" && globalThis.__codexPowerTools.uiRevision===29 ? globalThis.__codexPowerTools.probe() : null')
   if(!page){
     phase='mount'
     if(!failures)trace('event=install-ui')
@@ -158,6 +158,8 @@ async function refresh(run){
     return
   }
   reportMount(page)
+  history.setActive(!page.hidden&&!page.paused&&!!page.historyOpen)
+  backend.setActive(!page.hidden&&!page.paused&&!!page.contextOpen)
   phase='sync'
   if(managed&&['zh','en'].includes(page.locale)&&page.locale!==trayLocale){
     try{
@@ -271,6 +273,8 @@ do {
   interrupt=null;wake=false
 }while(true)
 tray?.close()
+history.close()
+backend.close()
 trace('event=stop reason='+stop)
 await detection.close()
 if(smoke&&!confirmed)process.exitCode=1

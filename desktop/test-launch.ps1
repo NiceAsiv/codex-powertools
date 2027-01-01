@@ -52,6 +52,10 @@ try {
      (Get-PTLaunchKind $app "$cmd $ptFlags $update") -ne 'enhanced' -or
      (Get-PTLaunchKind $app "$cmd $update --profile") -ne 'ignore' -or
      (Get-PTLaunchKind $app "$cmd --codex-update-attempt=wrong") -ne 'ignore'){throw 'Update marker classification failed'}
+  $click="$cmd type=click&tag=12345678901234567890"
+  if((Get-PTLaunchKind $app $click) -ne 'ignore' -or
+     (Get-PTLaunchKind $app $click -Describe) -ne 'click-activation' -or
+     (Get-PTLaunchKind $app "$click&extra=1" -Describe) -ne 'unknown-arguments'){throw 'Click classification failed'}
   if((Get-PTLaunchKind $app $cmd) -ne 'plain' -or (Get-PTLaunchKind $app "$cmd $ptFlags") -ne 'enhanced' -or
     (Get-PTLaunchKind $app "$cmd --type=renderer") -ne 'ignore'){throw 'Classification failed'}
   $list=@($plain); $ResumeOwner=170; $Born=$bornAt.Ticks

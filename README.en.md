@@ -4,7 +4,7 @@
 
 Codex PowerTools shows context usage and reply speed beside the model selector in Codex for Windows. Open **PowerTools** in the sidebar to compare token usage, cache hit rates, and estimated costs across local sessions by time, project, model, and source.
 
-**v0.10.11** moves startup options to **Settings → System → Startup and connection**. Double-click the tray icon to show Codex. When automatic reopening is enabled, the helper waits for the new window to finish loading before it checks focus and session activity.
+**v0.10.12** estimates speed while a reply streams and uses local log timing once it finishes. **Requests** now separates reply speed from request throughput. Closing the usage panel or context popover lets PowerTools release idle analytics and tokenizer workers. [See the changelog](CHANGELOG.md#v01012)
 
 This community-maintained project supports the Microsoft Store edition of Codex on Windows 10 and 11. Some versions appear as ChatGPT. The code is available under the [MIT license](LICENSE).
 
@@ -22,7 +22,7 @@ This community-maintained project supports the Microsoft Store edition of Codex 
 
 The installer is unsigned. Download it from this repository’s Releases and use the matching `.sha256` file to check its digest. If you opt out of starting at sign-in, double-click `PowerTools.Tray.exe` in `%LOCALAPPDATA%\CodexPowerTools` to start the helper manually.
 
-**Upgrading to v0.10.11**　This version updates the native Windows tray helper. If you use the published v0.10.10 or earlier, run the new installer. For later compatible interface updates, select **Settings → System → Check for updates** and let PowerTools apply the update when sessions are idle. Automatic installation is off by default.
+**Upgrading to v0.10.12**　This version updates the native Windows tray helper. If you use v0.10.11 or earlier, quit PowerTools from the tray and run the new installer. Codex can stay open. For later compatible interface updates, select **Settings → System → Check for updates** and let PowerTools apply the update when sessions are idle. Automatic installation is off by default.
 
 <details>
 <summary>ZIP installation and on-demand use</summary>
@@ -39,7 +39,7 @@ For on-demand use, double-click `install.cmd` in the extracted folder. This path
 
 ## Composer indicators
 
-**Reply speed** shows the latest reliably timed text generation in the current session. Tool calls and interrupted replies leave the last reading in place. Open **More statistics** in the speed popover to compare it with request throughput.
+**Reply speed** shows an estimate marked ≈ while text appears. PowerTools samples long replies less frequently and uses the logged text token count and duration once the reply finishes. Tool calls retain the last reliable reading. Interrupting a reply removes its estimate. Estimates stay out of history. Compare the two rates in **Requests** or in **More statistics** in the speed popover.
 
 With the default settings, the ring and percentage stay green through 60% of the context window, shift gradually to amber at 80%, and reach red at 95%. Adjust **Warning threshold** in **Settings → Status bar**. This visual warning does not trigger compaction. The speed icon and value keep their color when the panel opens.
 
@@ -67,7 +67,7 @@ Under **Settings → Usage & cost**, choose whether to include CLI sessions, sub
 | Measure | Data and method | Limitations |
 | --- | --- | --- |
 | Context usage | Latest recorded token count relative to the context window. Category sizes use o200k tokenization. | Category sizes are estimates. Compaction can change the total. |
-| Reply speed | The composer shows text tokens per second for the latest reliably timed reply in the current chat. The mean divides total eligible tokens by total text generation time. | Completed replies need separate text timing, at least 32 tokens and at least 0.5 seconds. Tool calls preserve the last reading. A dash indicates no qualifying reply yet. |
+| Completed reply speed | Text tokens divided by text generation time in seconds. The mean divides total eligible tokens by total text generation time. | Completed replies need separate text timing, at least 32 tokens and at least 0.5 seconds. A dash indicates no qualifying reply yet. |
 | Request throughput | In **Session statistics → More statistics**, output tokens per request interval excluding identifiable tool time. | Includes reasoning and tool call output. Queuing, network latency and logging delays can affect this estimate. |
 | Requests and caching | Deduplication by request identifier. Cache hit rates are weighted by known input token counts. | The log may omit requests and errors. |
 | Limits and cost | Local quota snapshots and per-request estimates based on model, service tier, input length, cache reads and writes, and output. Prices come from [OpenAI](https://developers.openai.com/api/docs/pricing) or local overrides. | Totals exclude unpriced requests. Estimates do not determine the subscription bill. |

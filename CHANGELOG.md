@@ -1,5 +1,27 @@
 # 更新日志
 
+## v0.10.12
+
+[简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.12/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.12/README.en.md)
+
+### Windows 桌面版
+
+**升级方式**　此版本更新了 Windows 托盘助手。从 v0.10.11 或更早版本升级，请先从托盘退出 PowerTools，再运行 `Codex-PowerTools-v0.10.12-Setup.exe`。Codex 可以保持打开。
+
+- **回复测速**　底栏用 ≈ 标记生成中的估算值，长回复降低采样频率。完成后按本机会话日志校准，历史统计只采用有效计时。「请求事件」分列显示正文速度与请求吞吐量。
+- **空闲内存**　当前会话按新增日志行更新。关闭面板后，历史索引和上下文分词线程在完成工作并闲置约 8 秒后退出。再次打开概览时先显示缓存，重新展开上下文分类可能需要短暂等待。
+- **界面**　修复面板和浮窗未跟随 Codex 深浅主题切换、侧栏入口残留选中底色的问题。
+- **Windows 启动**　重开前再次检查客户端进程，避免在退出清理期间重复启动。对带有点击跳转参数的启动保留原窗口，并在托盘提示重新连接。
+
+### Windows desktop
+
+**Upgrade**　This release updates the native Windows tray helper. If you use v0.10.11 or earlier, quit PowerTools from the tray and run `Codex-PowerTools-v0.10.12-Setup.exe`. Codex can stay open.
+
+- **Reply speed**　The composer marks live estimates with ≈ and samples long replies less often. Once a reply finishes, PowerTools uses local log timing. Only valid completed measurements enter reply speed history. **Requests** separates reply speed from request throughput.
+- **Idle memory**　PowerTools reads new log lines incrementally. After the panel closes and outstanding work finishes, the history and tokenizer workers exit after about eight idle seconds. Overview reopens with cached data. Context details may take a moment to reload.
+- **Appearance**　The panel and popovers follow light and dark mode changes in Codex. The sidebar entry clears its highlight when inactive.
+- **Windows startup**　The helper rechecks running clients before reopening Codex to avoid duplicate launches during shutdown. It preserves windows opened with a click target and shows reconnection guidance in the tray.
+
 ## v0.10.11
 
 [简体中文](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.11/README.md) · [English](https://github.com/NiceAsiv/codex-powertools/blob/v0.10.11/README.en.md)

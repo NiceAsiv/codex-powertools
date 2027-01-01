@@ -13,7 +13,7 @@
     quick:['sidebar',false,tx('标题栏快捷入口'),tx('侧栏收起时也能直接打开概览。')],
     dates:['sidebar',false,tx('侧栏会话日期'),tx('在支持的本地会话旁标记创建日期。')],
     context:['indicators',true,tx('上下文圆环'),tx('显示当前对话占用的窗口比例。')],
-    speed:['indicators',true,tx('速度与统计'),tx('显示最近一次可靠的正文速度。工具调用时保留读数，请求吞吐量见「更多统计」。')],
+    speed:['indicators',true,tx('速度与统计'),tx('生成时显示估算值（≈），完成后按日志校准。工具调用时保留上次读数。')],
     quota:['indicators','off',tx('输入框额度指示器'),tx('显示剩余比例。未上报或已过期的窗口自动隐藏。'),{off:locale==='en'?'Off':tx('关闭'),auto:tx('自动'),hour:tx('5 小时'),week:tx('周限额'),both:tx('双环')}],
     style:['indicators','normal',tx('底栏指标样式'),tx('设置圆环、速度和额度指示器的配色。'),{normal:tx('语义彩色'),gray:tx('静谧灰')}],
     iconsOnly:['indicators',false,tx('仅显示图标'),tx('隐藏输入框底栏的数字，悬停或点击图标查看明细。')],
@@ -75,6 +75,7 @@
     }
     try{localStorage.setItem(key,JSON.stringify(prefs));saveState='saved'}
     catch{saveState='failed';notice(tx('此窗口未允许本地保存'))}
+    if(!prefs.enabled||!prefs.speed)stopLive(false)
     for(const view of views)view.display()
     applyExtras(true)
     positionDashboard()

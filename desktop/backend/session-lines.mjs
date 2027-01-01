@@ -13,6 +13,20 @@ const terminal=new Set(['task_complete','turn_aborted','task_failed','turn_faile
 export function requestMs(elapsed,output){
   return elapsed>=500&&elapsed<3600000&&count(output)>0&&output<=elapsed?elapsed:null
 }
+// Project only the timing of a visible item. Both the current thread and
+// the history index require a matching request and a successful turn.
+export function replyItem(p){
+  return {final:p.item.phase==='final_answer',tokens:count(p.content_token_count),
+    begin:count(p.started_at_ms),end:count(p.completed_at_ms)}
+}
+export function measureReply(item,usage,t){
+  if(!item?.final||item.begin==null||item.end==null||item.tokens<32)return
+  const ms=item.end-item.begin
+  if(!requestMs(ms,item.tokens)||t<item.end||t-item.end>1000)return
+  const reasoning=usage.reasoning_output_tokens??usage.output_tokens_details?.reasoning_tokens??0
+  if(count(usage.output_tokens)==null||count(reasoning)==null||item.tokens>usage.output_tokens-reasoning)return
+  return {speed:item.tokens*1000/ms,tokens:item.tokens,ms,t:item.end}
+}
 // Rollbacks can replay a historical cumulative snapshot and then diverge.
 // Identical totals on two paths need not describe the same usage.
 export const legacyKey=(total,u)=>'legacy-'+total+'-'+count(u.input_tokens)+'-'+count(u.output_tokens)
@@ -77,10 +91,11 @@ export function eventOutcome(c,p,t){
   return {issue}
 }
 // Reuse one validated ID across all requests in the same turn.
+export const validTurn=id=>typeof id==='string'&&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)
 function turnId(cursor,id){
   if(!id)return null
   if(id===cursor.turn)return cursor.turn
-  if(typeof id!=='string'||!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))return null
+  if(!validTurn(id))return null
   cursor.turn=id
   return id
 }
@@ -141,23 +156,63 @@ function usageOf(u){
    cache_write_tokens_details:cache_write_tokens_details??input?.cache_write_tokens_details,
    reasoning_output_tokens:u.reasoning_output_tokens??u.output_tokens_details?.reasoning_tokens}
 }
-export function sessionLines(file){
+// Keep only the running summary and deduplication keys between reads.
+// Dubias can read the latest settings from the same cursor.
+function refresh(file,limit,create){
  const st=fs.statSync(file)
  let cursor=cursors.get(file)
  cursors.delete(file)
  if(cursor?.file!==file||cursor.birth!==st.birthtimeMs||cursor.ino!==st.ino||
-    cursor.size>st.size||cursor.size===st.size&&cursor.mtime!==st.mtimeMs)
- cursor={file,birth:st.birthtimeMs,ino:st.ino,offset:0,rows:[]}
+    cursor.size>st.size||cursor.size===st.size&&cursor.mtime!==st.mtimeMs||
+    create&&(!cursor.stats||cursor.limit!==limit)){
+   cursor={file,birth:st.birthtimeMs,ino:st.ino,offset:0,create,limit,stats:create?.(limit)}
+ }
+ if(st.size!==cursor.size){
+   const prior=cursor.legacy?.payload,tail=[]
+   let changed=cursor.size==null
+   const flush=()=>{
+     for(const row of tail)cursor.stats.add(row)
+     tail.length=0
+   }
+   for(const row of project(file,cursor,st.size)){
+     if(row.payload.type==='thread_settings_applied')cursor.settings=row
+     if(!cursor.stats)continue
+     changed=true
+     // The first detailed event can supersede the last legacy counter. If it
+     // was already counted in a previous read, replay this file once. The
+     // cursor was removed above, so a fresh pass cannot enter this path.
+     if(prior?.mirrored)return refresh(file,cursor.limit,cursor.create)
+     if(tail.length&&(cursor.modern||row.payload.legacy))flush()
+     if(tail.length||row.payload.legacy)tail.push(row)
+     else cursor.stats.add(row)
+   }
+   flush()
+   if(changed)cursor.value=cursor.stats?.snapshot()
+   cursor.size=st.size;cursor.mtime=st.mtimeMs
+ }
  cursors.set(file,cursor)
  if(cursors.size>3)cursors.delete(cursors.keys().next().value)
- if(st.size===cursor.size)return cursor.rows
- for(const line of completeLines(file,cursor,st.size)){
+ return cursor
+}
+export function sessionStats(file,limit,create){
+ return refresh(file,limit,create).value
+}
+export function sessionLines(file,{settingsOnly=false}={}){
+ if(settingsOnly){
+   const row=refresh(file).settings
+   return row?[row]:[]
+ }
+ // Explicit diagnostic snapshots must not become a second persistent cache.
+ return [...project(file,{offset:0},fs.statSync(file).size)]
+}
+function* project(file,cursor,size){
+ for(const line of completeLines(file,cursor,size)){
  if(!line.length)continue
  const head=line.subarray(0,250).toString()
  if(!line.large&&!/token_usage_record|turn_context|compacted|event_msg|response_item/.test(head))continue
  // Compaction records can contain retained images. Count the event from its header only.
  if(head.split('"payload"',1)[0].match(/"type"\s*:\s*"compacted"/)){
- cursor.rows.push({type:'compacted',payload:{}})
+ yield {type:'compacted',payload:{}}
  continue
  }
  let x;try{x=JSON.parse(line.toString())}catch{continue}
@@ -165,19 +220,19 @@ export function sessionLines(file){
  const p=x.payload||{}
  const t=Date.parse(x.timestamp)
  if(x.type==='turn_context'){
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{model:p.model,service_tier:p.service_tier}})
+ yield {type:x.type,timestamp:x.timestamp,payload:{model:p.model,service_tier:p.service_tier}}
  continue
  }
  if(x.type==='event_msg'&&p.type==='thread_settings_applied'&&p.thread_settings){
  const {model,model_provider_id,service_tier,reasoning_effort}=p.thread_settings
- cursor.rows.push({type:x.type,payload:{type:p.type,model,model_provider_id,service_tier,reasoning_effort}})
+ yield {type:x.type,payload:{type:p.type,model,model_provider_id,service_tier,reasoning_effort}}
  continue
  }
  if(x.type==='token_usage_record'){
  const {model,response_id,thread_token_usage,service_tier}=p
  const usage=usageOf(p.usage)
  if(!usage||!Number.isFinite(t))continue
- const payload={model,response_id,usage,thread_token_usage,service_tier,turn:turnId(cursor,p.turn_id)}
+ const payload={model,response_id,usage,service_tier,turn:turnId(cursor,p.turn_id)}
  if(!cursor.modern&&matchesLegacy(cursor.legacy,t,usage,thread_token_usage?.total_tokens,cursor.activeTurn)){
    cursor.legacy.payload.mirrored=true
    payload.usageAt=cursor.legacy.t
@@ -185,18 +240,16 @@ export function sessionLines(file){
  cursor.modern=true
  cursor.legacy=undefined
  cursor.legacySeen=undefined
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload});continue
+ yield {type:x.type,timestamp:x.timestamp,payload};continue
  }
  // Only the client knows when the visible text started. Never tokenize or cache
  // item.content here. response_item.message is a duplicate without this timing.
  if(x.type==='event_msg'&&p.type==='item_completed'&&p.item?.type==='AgentMessage'){
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload:{type:p.type,turn:turnId(cursor,p.turn_id),
-   final:p.item.phase==='final_answer',tokens:count(p.content_token_count),
-   begin:count(p.started_at_ms),end:count(p.completed_at_ms)}})
+ yield {type:x.type,timestamp:x.timestamp,payload:{type:p.type,turn:turnId(cursor,p.turn_id),...replyItem(p)}}
  continue
  }
  const {issue,turn:outcome,tool,id:outcomeId}=x.type==='event_msg'&&Number.isFinite(t)?eventOutcome(cursor,p,t):{}
- if(issue||outcome||tool||x.type==='compacted'||typeof p.type==='string'&&p.type.includes('call')||['task_started','token_count'].includes(p.type)){
+ if(issue||outcome||tool||x.type==='compacted'||typeof p.type==='string'&&p.type.includes('call')||['task_started','token_count','context_compacted'].includes(p.type)){
  const payload={type:p.type,issue,outcome,tool,outcomeId,call_id:p.call_id,
    turn:turnId(cursor,p.turn_id),
    duration:count(p.duration_ms),quota:quota(p.rate_limits,t),
@@ -212,11 +265,9 @@ export function sessionLines(file){
      payload.legacy=true
    }
  }
- cursor.rows.push({type:x.type,timestamp:x.timestamp,payload})
+ yield {type:x.type,timestamp:x.timestamp,payload}
  }
  }
- cursor.size=st.size;cursor.mtime=st.mtimeMs
- return cursor.rows
 }
 // A failed command can emit megabytes of output before its status and
 // exit code. Project large JSON records as a stream, discarding contents
@@ -347,13 +398,33 @@ export function* splitLines(state,chunk,final=false){
     if(line.length||line.large)yield line
   }
 }
-// Do not advance the saved cursor beyond an incomplete JSON record.
-export function* completeLines(file,cursor,size){
- const fd=fs.openSync(file,'r'),block=Buffer.alloc(1024*1024),state={offset:cursor.offset}
+function readBlock(fd,block,pos,size,metrics){
+ const n=fs.readSync(fd,block,0,Math.min(block.length,size-pos),pos)
+ if(metrics)metrics.readBytes=(metrics.readBytes||0)+n
+ return n
+}
+// Large tool outputs may arrive in many writes. Check only the appended
+// bytes for a terminator before replaying an unfinished record. Keep its
+// start offset, never its raw contents or a partially decoded JSON object.
+function hasNewline(fd,pos,size,metrics){
+ const probe=Buffer.alloc(Math.min(65536,size-pos))
+ while(pos<size){
+   const n=readBlock(fd,probe,pos,size,metrics)
+   if(!n)return false
+   if(probe.subarray(0,n).includes(10))return true
+   pos+=n
+ }
+ return false
+}
+export function* completeLines(file,cursor,size,metrics){
+ if(size<=cursor.offset)return
+ const fd=fs.openSync(file,'r')
  let pos=cursor.offset
  try{
+ if(cursor.size>pos+limit&&size>cursor.size&&!hasNewline(fd,cursor.size,size,metrics))return
+ const block=Buffer.alloc(Math.min(1024*1024,size-pos)),state={offset:pos}
  while(pos<size){
- const n=fs.readSync(fd,block,0,Math.min(block.length,size-pos),pos)
+ const n=readBlock(fd,block,pos,size,metrics)
  if(!n)break
  for(const line of splitLines(state,block.subarray(0,n))){
  cursor.offset=state.offset
